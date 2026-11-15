@@ -64,8 +64,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 // tools table (default: no binding — opt-in for orchestration agents).
 func (s *Server) orchestrationTools() []actool.CoreTool {
 	return []actool.CoreTool{
-		s.toolListTasks(),
-		s.toolListLLMProfiles(),
+		s.toolListTasks(), s.toolListLLMProfiles(),
 		s.toolSpawnTask(),
 		s.toolPauseTask(),
 		s.toolGetTaskGraph(),
@@ -78,6 +77,9 @@ func (s *Server) orchestrationTools() []actool.CoreTool {
 		s.toolUpdateFindingReport(),
 		s.toolGetFindingTraffic(),
 		s.toolBindFindingTraffic(),
+		// detection_check: evaluates a task's recorded traffic against detections/.
+		// It has no tools-table row, so it stays available whenever the setting is on.
+		s.toolDetectionCheck(),
 	}
 }
 

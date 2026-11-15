@@ -570,7 +570,16 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	wk.SetWebSearch(s.webSearchFor("worker"))
-	wk.SetConstraintInject(s.constraintInjectWorker) // 操作约束注入 worker(可配置,默认开)
+	wk.SetConstraintInject(s.constraintInjectWorker)                   // 操作约束注入 worker(可配置,默认开)
+	wk.SetNuclei(s.nucleiOpts())                                       // nuclei_scan 外部扫描器桥(默认关;启用时目标限本任务资产)
+	wk.SetPortScan(s.portScanOpts())                                   // port_scan (기본 비활성, 동일 범위 검사)
+	wk.SetHTTPProbe(s.httpProbeOpts())                                 // http_probe (기본 비활성, 동일 범위 검사)
+	wk.SetDetectionCheck(s.detectionCheckOpts(), s.detectionExchanges) // detection_check (기본 켜짐, 읽기 전용 로컬 매칭)
+	// Bash 범위 강제(기본 켜짐): 작업 자산 밖 호스트를 향한 Bash 명령은 실행 전 차단.
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	wk.SetScopeTargets(s.bashScopeTargets(taskID))
+	wk.SetBashScopeEnforce(s.bashScopeEnforce)
+	s.workerSafetyHooks(wk) // 전역 킬스위치 + 도구 rate limit(매 호출 읽음)
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
 	pl.SetFindingRecorder(s.evidenceStore())
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
@@ -581,6 +590,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetSteerWork(s.engine.SteerWork)
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	pl.SetWebSearch(s.webSearchFor("planner"))
+	s.plannerSafetyHooks(pl)               // 전역 정지 스위치: halt 중 planner 의 Bash/WebFetch 차단
 	pl.SetConstraintInject(s.constraintInjectPlanner) // 操作约束注入 planner(可配置,默认开)
 	// cold-digest §7: 冷节点后台压缩。引擎经权威解析器实际驱动的就是这套 per-task planner
 	// (agentsForTask),Compactor 必须接在这里。走任务路由的 planner provider(§4:与 agent
@@ -594,6 +604,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	main.SetNoaEnabled(s.m.NoaCompactionEnabled) // 实验功能:noa 上下文压缩(平台级开关,每 run 读)
 	main.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	main.SetWebSearch(s.webSearchFor("mainagent"))
+	s.mainAgentSafetyHooks(main)          // 전역 정지 스위치: halt 중 main agent 의 Bash/WebFetch 차단
 	main.SetSteerWork(s.engine.SteerWork) // steer_work：人对运行中 work 实时纠偏
 	bundle := &taskAgentBundle{
 		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,

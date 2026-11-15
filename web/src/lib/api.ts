@@ -395,6 +395,9 @@ export const api = {
     }>(`/tasks/${id}/coverage`),
   // 资产覆盖图：范围内全部资产 + 连接用的根域名/公司节点，含 tested/in_scope。
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
+  // MITRE ATT&CK 전술별 의도 커버리지: 전술별 의도 수 + 커버된 전술 수 / 전체 전술 수.
+  attackCoverage: (taskId: string) =>
+    get<{ tactics: Record<string, number>; covered: number; total: number }>(`/tasks/${taskId}/attack-coverage`),
   // 全局 llm_usage 聚合（仪表盘新版 token 视图）：按 profile 总量 + 按天分桶。
   usageStats: (days = 365) => get<UsageStats>(`/tokens/usage?days=${days}`),
   // ---- 目标管理（总览）----

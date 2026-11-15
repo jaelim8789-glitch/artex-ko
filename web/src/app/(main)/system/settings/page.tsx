@@ -27,6 +27,7 @@ import { type ChatSendMode, setChatSendMode, useChatSendMode, useChatSendModeOpt
 import type { Settings } from "@/lib/types";
 
 import { UpdateCard } from "./_components/update-card";
+import { NucleiCard } from "./_components/nuclei-card";
 
 export default function SystemSettingsPage() {
   const t = useTranslations("settingsPage");
@@ -596,6 +597,8 @@ export default function SystemSettingsPage() {
             )}
           </CardContent>
         </Card>
+
+        <NucleiCard />
 
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>

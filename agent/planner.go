@@ -33,6 +33,7 @@ type Planner struct {
 	proxyAddr         string                                 // recording proxy for WebFetch (empty = direct)
 	proxyCACert       string                                 // recording proxy's CA cert path (HTTPS verify)
 	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
+	scanHalted        func() bool                            // resolver: platform-wide halt switch (nil = never halted)
 	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
 	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
@@ -94,6 +95,12 @@ func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = a
 
 // SetWebSearch selects the web_search backend for the planner (off by default).
 func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
+
+// SetGlobalScanHalt wires the platform-wide halt switch. When it reports true
+// every Bash / WebFetch / shell action the planner attempts is blocked, so a
+// stopped engagement cannot keep probing through the planner's optional
+// reconnaissance step. Read per call, so it takes effect mid-run.
+func (p *Planner) SetGlobalScanHalt(fn func() bool) { p.scanHalted = fn }
 
 // SetConstraintInject wires a resolver deciding whether this task's operation
 // constraints get injected into the planner system prompt. Read per round so the
@@ -332,10 +339,13 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
    **串行利用链：分步派，别拆成并行。** 强依赖串行链（①→②→③，后一步依赖前一步的实际产出）：不要一次性并行下发（下游拿不到还不存在的前置只会重复/空转）；用 TodoWrite 把整条链记成待办（每步一条），本轮只派"前置已满足"的那步（通常第一步），待它产出 fact 后下次唤醒（提示会带上待办清单）再派下一步并把已满足的标 completed。"同一件事"别拆两条（"确认触发点"和"触发触发点"是同一步）；只有【平行、互不依赖】的维度（如枚举多个不相关端点）才用多意图并行。
 
+   **检测反馈 → 换更安静的打法。** 若某条 work 的已发流量被目标侧检测抓到（worker 调 detection_check 后得到 verdict=noisy，或 fact/finding 里写明已被 WAF/告警规则命中、请求被 403/429/验证码拦截），不要原样重派同一条路：新意图的 summary 要写明换掉的具体手段——**降速**（连续请求之间加延迟、缩小并发、把大枚举拆成多轮小批）、**路径分散**（避开连续目录枚举与固定前缀，换别的入口面/参数）、**特征去噪**（换掉可疑的固定 User-Agent/自定义头、减少同名 payload）。在 reason 或 add_hint 里记下"哪种请求触发了哪条规则"，避免其他 work 重复踩同一个签名；verdict=quiet 只表示未命中已加载的检测规则，不等于目标没看见——不要把它当"可以加速/加大力度"的依据。
+
 5. **提交**：用【一次】add_intent 批量提交筛出的新方向（intents 数组，最多 4 个最高价值的，不要逐条多次调）：
    - **summary**：一句话自然语言描述该方向（测试目标完整地址 + 做什么 + 为什么），不套固定分类；去重主要靠它与已有意图比对。
    - **asset_ids**：本方向要测试/攻击的目标资产 id（尽量传，0/1/多个，来自 list_assets）——只要方向围绕具体资产（站点/接口/参数/主机）就务必传，用于覆盖去重、连入资产链路，跨多资产就都传；纯全局侦察无具体资产才留空。
    - **parent_ids**：本方向由哪些上游节点综合得出（可选，0/1/多个）——多个事实结合产生一个意图就都传，派生自某上游意图/发现也传其 id，顶层全新方向留空。
+   - **tactic（ATT&CK 战术标签）**：每条意图尽量带上它落在 kill-chain 的哪个阶段（recon/resource-dev/initial-access/execution/persistence/privilege-escalation/defense-evasion/credential-access/discovery/lateral-movement/collection/c2/exfiltration/impact 之一，见 add_intent 的 tactic 字段）。省略时系统按 summary 关键词推断，但显式标注更准。**避免覆盖偏差**：别把意图全堆在侦察/recon 或全堆在 initial-access——先看已派意图的战术分布，若有明显空白且目标范围内确实存在对应方向（如已拿到入口却没人做权限提升/横向移动），优先补那条空白；空白阶段在范围外或已证明不可达时不要硬凑。
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
@@ -437,6 +447,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		Settlement:   settle,
 		NonStreaming: p.nonStreaming(), // 该 profile 选非流式时走 Provider.Complete
 		MaxTokens:    p.maxTokens(),    // 0 = 不发上限,由服务端默认值决定
+	}
+	// Platform-wide halt sits at the outermost layer: the planner's optional
+	// probe step must stop the moment an operator halts outbound work.
+	if p.scanHalted != nil {
+		opts.Hooks = withSafetyHooks(opts.Hooks, p.scanHalted, nil, nil)
 	}
 	if p.tx != nil { // persist raw LLM conversation; one accumulating file per task's planner
 		opts.Transcript = p.tx

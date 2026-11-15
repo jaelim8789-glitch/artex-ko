@@ -84,6 +84,12 @@ func (c *Compactor) OnPlannerRound(ctx context.Context, ts *db.ExplorationStore)
 	}
 	go func() {
 		defer c.finish(ts.ID())
+		// WithoutCancel 은 의도적 설계다(플래너 라운드가 끝나도 백그라운드 압축은 계속 실행).
+		// 그 대신 상위 ctx 가 이미 취소됐으면 새 작업을 시작하지 않고, 자체 상한(maxDur)으로
+		// 잘린다 — 취소된 ctx 에서 무기한 사는 goroutine 을 만들지 않는다.
+		if ctx.Err() != nil {
+			return
+		}
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.maxDur)
 		defer cancel()
 		// 压缩是裸 provider 调用（compress 里直接 prov.Complete），不经过 agentcore

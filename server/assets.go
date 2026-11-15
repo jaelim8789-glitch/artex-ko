@@ -32,6 +32,9 @@ const (
 const (
 	taskAssetSourceAPISummary  = "자산 API 로 등록"
 	taskAssetSourceTaskSummary = "작업 설명 또는 목표로 초기화"
+	// 정찰 확장 단계(서브도메인 열거/디렉토리 발견)가 만든 자산의 출처 라벨.
+	reconSubdomainAssetSummary = "정찰 서브도메인 열거"
+	reconDirbustAssetSummary   = "정찰 디렉토리 발견"
 )
 
 func decodeCompanyMutationRequest(w http.ResponseWriter, r *http.Request, value any) bool {

@@ -28,6 +28,7 @@ type MainAgent struct {
 	proxyAddr       string                                 // recording proxy for WebFetch (empty = direct)
 	proxyCACert     string                                 // recording proxy's CA cert path (HTTPS verify)
 	webSearch       WebSearchOpts                          // web_search tool backend selection (off by default)
+	scanHalted      func() bool                            // resolver: platform-wide halt switch (nil = never halted)
 	workDir         string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	steerWork       func(intentID int64, msg string) error // engine callback: steer a running work (nil = off)
 	nonStreamingFn  func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
@@ -76,6 +77,10 @@ func (m *MainAgent) SetProxy(addr, caCert string) { m.proxyAddr, m.proxyCACert =
 
 // SetWebSearch selects the web_search backend for the main agent (off by default).
 func (m *MainAgent) SetWebSearch(o WebSearchOpts) { m.webSearch = o }
+
+// SetGlobalScanHalt wires the platform-wide halt switch. It blocks the agent's
+// Bash / WebFetch / shell actions while an operator has halted outbound work.
+func (m *MainAgent) SetGlobalScanHalt(fn func() bool) { m.scanHalted = fn }
 
 // SetSteerWork wires the engine callback that lets the main agent's steer_work
 // tool inject a mid-run course-correction into a running work (nil = tool off).
@@ -164,7 +169,12 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		NonStreaming: m.nonStreaming(), // 该 profile 选非流式时走 Provider.Complete
 		MaxTokens:    m.maxTokens(),    // 0 = 不发上限,由服务端默认值决定
 	}
-	if m.tx != nil { // persist raw human↔AI conversation; one accumulating file per segment
+		// Platform-wide halt sits at the outermost layer: a stopped engagement must
+	// not keep reaching the network through the human-interface agent.
+	if m.scanHalted != nil {
+		opts.Hooks = withSafetyHooks(opts.Hooks, m.scanHalted, nil, nil)
+	}
+if m.tx != nil { // persist raw human↔AI conversation; one accumulating file per segment
 		opts.Transcript = m.tx
 		// Segment 0 keeps the legacy "exp%d-main" name so existing transcripts still
 		// load; each new session (seg>=1) gets its own file for a clean context.

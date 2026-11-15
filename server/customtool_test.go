@@ -82,11 +82,19 @@ func TestShellQuote(t *testing.T) {
 
 // TestExecPython runs a real Python script end-to-end: it must read params from
 // stdin JSON and the mirrored env var, then print — verifying the whole script
-// param-passing path. Skips if no python3.
+// param-passing path. Skips unless a real python interpreter can be executed —
+// LookPath alone is not enough on Windows, where the Microsoft Store python
+// alias resolves but fails (or opens the Store) when run.
 func TestExecPython(t *testing.T) {
 	interp, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python3 unavailable")
+		interp, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python unavailable")
+	}
+	if out, err := exec.Command(interp, "-V").Output(); err != nil {
+		t.Skipf("%s is not a working python: %v (output %q)", interp, err, out)
 	}
 	code := `import json,sys,os
 a = json.load(sys.stdin)
