@@ -307,7 +307,8 @@
       "assets": "测试资产",
       "coverage": "资产覆盖图",
       "intercept": "拦截审批",
-      "report": "报告"
+      "report": "报告",
+      "attack": "ATT&CK 覆盖"
     },
     "header": {
       "notFound": "任务 {id} 已被删除、归档或不存在",
@@ -679,6 +680,31 @@
           "fuzzy_url": "URL(模糊)",
           "cidr": "CIDR 网段"
         }
+      }
+    },
+    "attackTab": {
+      "title": "MITRE ATT&CK 战术覆盖",
+      "subtitle": "14 个战术中有 {covered} 个至少有一条意图。",
+      "refresh": "刷新",
+      "covered": "已覆盖",
+      "uncovered": "未覆盖",
+      "hint": "该战术记录了 {count} 条意图",
+      "error": "无法加载覆盖情况，请检查后端状态。",
+      "tactic": {
+        "recon": "侦察 (Reconnaissance)",
+        "resource-dev": "资源开发 (Resource Development)",
+        "initial-access": "初始访问 (Initial Access)",
+        "execution": "执行 (Execution)",
+        "persistence": "持久化 (Persistence)",
+        "privilege-escalation": "权限提升 (Privilege Escalation)",
+        "defense-evasion": "防御规避 (Defense Evasion)",
+        "credential-access": "凭据访问 (Credential Access)",
+        "discovery": "发现 (Discovery)",
+        "lateral-movement": "横向移动 (Lateral Movement)",
+        "collection": "收集 (Collection)",
+        "c2": "命令与控制 (Command and Control)",
+        "exfiltration": "外渗 (Exfiltration)",
+        "impact": "影响 (Impact)"
       }
     }
   },
@@ -3091,7 +3117,8 @@
       "globalProxyCleared": "已清除全局代理（改为直连）",
       "testSuccess": "搜索测试成功 · {backend} 返回 {count} 条结果",
       "testFailed": "搜索测试失败：{error}",
-      "testUnknownError": "未知错误"
+      "testUnknownError": "未知错误",
+      "saveOk": "已保存"
     },
     "trafficCapture": {
       "title": "流量捕获",
@@ -3215,6 +3242,19 @@
       "title": "显示语言",
       "desc": "界面文字以及智能体撰写的报告、摘要和对话回复所使用的语言。选择后立即生效，无需另行保存。界面语言只保存在当前浏览器中，更换浏览器或清除网站数据后需要重新选择。智能体输出语言保存在服务器上，从任何浏览器访问都会生效。",
       "label": "语言"
+    },
+    "nuclei": {
+      "title": "Nuclei 模板扫描",
+      "desc": "接入 Nuclei，对已授权的资产执行基于模板的漏洞检测。以下数值是 nuclei_scan 工具使用的运行配置。",
+      "templatesLabel": "模板路径（可选）",
+      "templatesPlaceholder": "留空使用 Nuclei 默认模板（例如 C:\\nuclei-templates）",
+      "binaryLabel": "可执行文件路径（可选）",
+      "timeoutLabel": "超时（秒）",
+      "rateLabel": "每秒请求数上限（0 = 不限）",
+      "maxTargetsLabel": "单次最多目标数",
+      "severityLabel": "包含的危险等级（逗号分隔）",
+      "scopeNote": "扫描只对任务范围内的资产执行，超出范围的目标会在发起请求前被过滤。",
+      "reload": "重新加载配置"
     }
   },
   "llmPage": {

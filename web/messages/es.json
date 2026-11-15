@@ -307,7 +307,8 @@
       "assets": "Activos de prueba",
       "coverage": "Gráfico de cobertura de activos",
       "intercept": "Aprobación de intercepción",
-      "report": "Informe"
+      "report": "Informe",
+      "attack": "Cobertura ATT&CK"
     },
     "header": {
       "notFound": "No se encontró la tarea {id}. Es posible que se haya eliminado, archivado o que no exista.",
@@ -679,6 +680,31 @@
           "fuzzy_url": "URL (coincidencia parcial)",
           "cidr": "Rango CIDR"
         }
+      }
+    },
+    "attackTab": {
+      "title": "Cobertura de tácticas MITRE ATT&CK",
+      "subtitle": "{covered} de 14 tácticas tienen al menos una intención.",
+      "refresh": "Actualizar",
+      "covered": "Cubierta",
+      "uncovered": "Sin cubrir",
+      "hint": "{count} intención(es) registradas para esta táctica",
+      "error": "No se pudo cargar la cobertura. Comprueba el estado del backend.",
+      "tactic": {
+        "recon": "Reconocimiento (Reconnaissance)",
+        "resource-dev": "Desarrollo de recursos (Resource Development)",
+        "initial-access": "Acceso inicial (Initial Access)",
+        "execution": "Ejecución (Execution)",
+        "persistence": "Persistencia (Persistence)",
+        "privilege-escalation": "Escalada de privilegios (Privilege Escalation)",
+        "defense-evasion": "Evasion de defensas (Defense Evasion)",
+        "credential-access": "Acceso a credenciales (Credential Access)",
+        "discovery": "Descubrimiento (Discovery)",
+        "lateral-movement": "Movimiento lateral (Lateral Movement)",
+        "collection": "Recolección (Collection)",
+        "c2": "Mando y control (Command and Control)",
+        "exfiltration": "Exfiltración (Exfiltration)",
+        "impact": "Impacto (Impact)"
       }
     }
   },
@@ -3091,7 +3117,8 @@
       "globalProxyCleared": "Se borró el proxy global (se cambió a conexión directa)",
       "testSuccess": "Prueba de búsqueda correcta · {backend} devolvió {count} resultados",
       "testFailed": "Prueba de búsqueda fallida: {error}",
-      "testUnknownError": "Error desconocido"
+      "testUnknownError": "Error desconocido",
+      "saveOk": "Guardado"
     },
     "trafficCapture": {
       "title": "Captura de tráfico",
@@ -3215,6 +3242,19 @@
       "title": "Idioma de la interfaz",
       "desc": "El idioma del texto en pantalla y de los informes, resúmenes y respuestas de chat que escriben los agentes. Se aplica de inmediato, sin necesidad de guardar. El idioma de la pantalla se guarda solo en este navegador, por lo que deberá elegirlo de nuevo si cambia de navegador o borra los datos del sitio. El idioma de salida de los agentes se guarda en el servidor y se aplica desde cualquier navegador.",
       "label": "Idioma"
+    },
+    "nuclei": {
+      "title": "Escaneo de plantillas Nuclei",
+      "desc": "Conecta Nuclei para ejecutar comprobaciones de vulnerabilidades basadas en plantillas sobre los activos autorizados. Los valores siguientes son la configuración de ejecución que usa la herramienta nuclei_scan.",
+      "templatesLabel": "Ruta de plantillas (opcional)",
+      "templatesPlaceholder": "Vacío = plantillas predeterminadas de Nuclei (p. ej. C:\\nuclei-templates)",
+      "binaryLabel": "Ruta del ejecutable (opcional)",
+      "timeoutLabel": "Tiempo límite (segundos)",
+      "rateLabel": "Límite de peticiones por segundo (0 = sin límite)",
+      "maxTargetsLabel": "Máximo de objetivos por ejecución",
+      "severityLabel": "Severidades a incluir (separadas por comas)",
+      "scopeNote": "Los escaneos solo se ejecutan contra activos dentro del alcance de la tarea; los objetivos fuera de alcance se descartan antes de enviar cualquier petición.",
+      "reload": "Recargar configuración"
     }
   },
   "llmPage": {

@@ -627,6 +627,13 @@ DELETE FROM assets a USING deletable d WHERE a.id=d.id`, id, expID)
 			return result, err
 		}
 		result.AssetsDetached, _ = res.RowsAffected()
+	} else {
+		// Detaching this task id is required even when the caller keeps the asset
+		// rows: otherwise task_ids keeps pointing at a task that no longer exists,
+		// and later lookups by that recycled id would "find" these assets.
+		if _, err := tx.Exec(`UPDATE assets SET task_ids = array_remove(task_ids, $1) WHERE $1 = ANY(task_ids)`, id); err != nil {
+			return result, err
+		}
 	}
 	if deleteFindings {
 		res, err := tx.Exec(`DELETE FROM findings WHERE task_id = $1`, id)

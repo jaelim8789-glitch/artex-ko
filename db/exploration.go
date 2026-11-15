@@ -255,6 +255,24 @@ func (s *ExplorationStore) Anchor(nodeID, assetID int64) error {
 	return err
 }
 
+// AnchorAll records the node→asset reference edges for several assets in one
+// round trip (idempotent, <=0 entries skipped). Anchor stays the single-asset
+// path; this exists so a seed that registers N assets costs one insert.
+func (s *ExplorationStore) AnchorAll(nodeID int64, assetIDs []int64) error {
+	ids := make([]int64, 0, len(assetIDs))
+	for _, a := range assetIDs {
+		if a > 0 {
+			ids = append(ids, a)
+		}
+	}
+	if s == nil || nodeID <= 0 || len(ids) == 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO exploration_anchors(node_id, asset_id)
+SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING`, nodeID, ids)
+	return err
+}
+
 // Link adds a typed exploration edge (idempotent).
 func (s *ExplorationStore) Link(from int64, rel string, to int64) error {
 	_, err := s.db.Exec(`

@@ -75,6 +75,9 @@ const (
 	// 사용자 대면 출력 언어 설정 (putSettings)
 	errOutputLanguageInvalid = "지원하지 않는 언어입니다(en·ko·zh·es 중 하나여야 합니다)"
 
+	// 외부 도구 전역 rate limit (putSettings). 0=무제한, 상한은 코드 상수와 동일.
+	errToolRateLimitRange = "도구 rate limit 은 0~3600(분당) 사이여야 합니다"
+
 	// 메인 에이전트 대화·세션 (newMainSession / chat)
 	errTaskDeletingNewSession = "작업을 삭제하는 중이라 새 세션을 만들 수 없습니다"
 	errTaskDeletingNewMessage = "작업을 삭제하는 중이라 새 메시지를 보낼 수 없습니다"
@@ -320,6 +323,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		config.CurrentLanguage = resolveLang
 		notify.Lang = resolveLang                       // 푸시·이메일의 심각도·상태 라벨도 같은 언어를 따른다
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
+	s.installProxyAllowList() // 범위 검사가 통과시킬 프록시 relay 목록(설정 변경 시 재설치)
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
@@ -811,6 +815,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", s.taskCoverage)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", s.taskCoverageGraph)
+	mux.HandleFunc("GET /api/tasks/{id}/attack-coverage", s.taskAttackCoverage) // MITRE ATT&CK 전술별 의도 커버리지
 	mux.HandleFunc("GET /api/tasks/{id}/asset-refs", s.taskAssetRefs)
 	mux.HandleFunc("POST /api/tasks/{id}/assets", s.attachTaskAssets)
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
@@ -920,6 +925,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
+	mux.HandleFunc("GET /api/settings/nuclei", s.pgGetNucleiSettings)
+	mux.HandleFunc("PUT /api/settings/nuclei", s.pgSaveNucleiSettings)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -1928,6 +1935,32 @@ func (s *Server) taskAssetRefs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"intents": intents, "facts": facts, "findings": findings})
+}
+
+// taskAttackCoverage reports how this task's intents spread across the MITRE ATT&CK
+// tactics: per-tactic intent counts, how many tactics have ≥1 intent (covered), and
+// the full tactic total. Only intent nodes are counted; a missing tactic label is
+// inferred from the summary so pre-labelling intents still count.
+func (s *Server) taskAttackCoverage(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	nodes, err := t.Store.ListByKind(db.KindIntent, 1000)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	tactics := agent.TacticCoverage(nodes)
+	total := len(agent.AttackTactics)
+	covered := 0
+	for _, tactic := range agent.AttackTactics {
+		if tactics[tactic] > 0 {
+			covered++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"tactics": tactics, "covered": covered, "total": total})
 }
 
 // taskScopeList returns a task's scope rows (coverage denominator sources).
@@ -3422,6 +3455,14 @@ func (s *Server) settingsPayload() map[string]any {
 		// 操作约束注入范围(默认都开):把本任务的 allow/deny 约束拼进对应 agent 的系统提示。
 		"constraints_inject_planner": s.constraintInjectPlanner(),
 		"constraints_inject_worker":  s.constraintInjectWorker(),
+		// Bash 범위 강제(기본 켜짐): 작업 자산 밖 호스트를 향한 에이전트 Bash 명령을 차단.
+		"bash_scope_enforce": s.bashScopeEnforce(),
+		// detection_check(기본 켜짐): 녹화 트래픽을 로컬 detections/ 규칙으로 평가하는 읽기 전용 도구.
+		"detection_check_enabled": s.detectionCheckEnabled(),
+		// 전역 킬스위치(기본 꺼짐) + 외부 도구 전역 rate limit(기본 0=무제한).
+		// 둘 다 에이전트 훅이 매 도구 호출마다 읽으므로 즉시 적용된다.
+		"global_scan_halt":        s.globalScanHalt(),
+		"tool_rate_limit_per_min": s.toolRateLimitPerMin(),
 		// 实验功能:noa 模型驱动上下文压缩(默认关)。开启后平台接入的四类 agent 由 noa
 		// 接管上下文压缩,取代内置 compaction;每 run 读一次,对之后启动的 run 生效。
 		"noa_compaction": s.m.NoaCompactionEnabled(),
@@ -3430,7 +3471,35 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		// 정찰/recon 스위치: 설정 페이지가 이 값으로 카드를 렌더한다.
+		"recon_seed_enabled":        s.m.pg.GetBool(settingReconSeedEnabled, true),
+		"recon_fingerprint_enabled": s.m.pg.GetBool(settingReconFingerprintEnabled, true),
+		"scope_proxy_allow":         scopeProxyAllowValue(s.m.pg),
+		// 정찰 확장: 서브도메인 열거(기본 켜짐) / 디렉토리 발견(부하가 커 기본 꺼짐).
+		"recon_subdomain_enabled":  s.m.pg.GetBool(settingReconSubdomainEnabled, true),
+		"recon_subdomain_wordlist": reconSubdomainSetting(s.m.pg, settingReconSubdomainWordlist),
+		"recon_dirbust_enabled":    s.m.pg.GetBool(settingReconDirbustEnabled, false),
+		"recon_dirbust_max":        s.reconDirbustMaxRequests(),
+		// nuclei 브리지 설정(설정 페이지 카드가 읽는다).
+		"nuclei_enabled":         s.m.pg.GetBool(settingNucleiEnabled, false),
+		"nuclei_binary":          nucleiSetting(s.m.pg, settingNucleiBinary),
+		"nuclei_templates":       nucleiSetting(s.m.pg, settingNucleiTemplates),
+		"nuclei_timeout_seconds": atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
+		"nuclei_rate_limit":      atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
+		"nuclei_severity":        nucleiSetting(s.m.pg, settingNucleiSeverity),
+		"nuclei_max_targets":     atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
+		"nuclei_resolved_binary": nucleiProbe(s.m.pg, settingNucleiBinary),
 	}
+}
+
+func nucleiSetting(pg *db.DB, key string) string {
+	v, _, _ := pg.GetSetting(key)
+	return trimSpace(v)
+}
+
+func nucleiProbe(pg *db.DB, key string) string {
+	o := agent.NucleiOpts{Enabled: true, Binary: nucleiSetting(pg, key)}
+	return o.ResolveBinary()
 }
 
 // notifyPublicBaseURL 读推送回链用的外部地址。
@@ -3505,7 +3574,30 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 사용자 대면 출력 언어(en/ko/zh/es). 에이전트 훅이 매 턴 읽으므로 즉시 적용되고
 		// 에이전트를 다시 생성할 필요가 없다. null=변경 안 함.
 		OutputLanguage *string `json:"output_language"`
+		// Bash 범위 강제(기본 켜짐). worker 가 Bash 훅에서 매 호출 읽으므로 즉시 적용.
+		BashScopeEnforce *bool `json:"bash_scope_enforce"`
+		// detection_check 도구 스위치(기본 켜짐). 도구 호출 시 매번 읽으므로 즉시 적용.
+		DetectionCheckEnabled *bool `json:"detection_check_enabled"`
+		// 전역 킬스위치 + 외부 도구 rate limit. worker 훅이 매 호출 읽으므로 즉시 적용.
+		GlobalScanHalt   *bool `json:"global_scan_halt"`
+		ToolRateLimitMin *int  `json:"tool_rate_limit_per_min"`
+		// nuclei bridge + recon switches. A nil pointer leaves that key untouched.
+		NucleiEnabled        *bool   `json:"nuclei_enabled"`
+		NucleiBinary         *string `json:"nuclei_binary"`
+		NucleiTemplates      *string `json:"nuclei_templates"`
+		NucleiTimeoutSeconds *int    `json:"nuclei_timeout_seconds"`
+		NucleiRateLimit      *int    `json:"nuclei_rate_limit"`
+		NucleiSeverity       *string `json:"nuclei_severity"`
+		NucleiMaxTargets     *int    `json:"nuclei_max_targets"`
+		ReconSeedEnabled     *bool   `json:"recon_seed_enabled"`
+		ReconFingerprint     *bool   `json:"recon_fingerprint_enabled"`
+		ScopeProxyAllow      *string `json:"scope_proxy_allow"`
+		ReconSubdomain       *bool   `json:"recon_subdomain_enabled"`
+		ReconSubdomainWords  *string `json:"recon_subdomain_wordlist"`
+		ReconDirbust         *bool   `json:"recon_dirbust_enabled"`
+		ReconDirbustMax      *int    `json:"recon_dirbust_max"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -3518,6 +3610,86 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ConstraintsInjectWorker != nil {
 		if err := s.m.pg.SetBool(settingConstraintsInjectWorker, *req.ConstraintsInjectWorker); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.BashScopeEnforce != nil {
+		// Bash 훅이 매 호출 읽는 스위치라 즉시 적용되고, 에이전트를 다시 만들 필요가 없다.
+		if err := s.m.pg.SetBool(settingBashScopeEnforce, *req.BashScopeEnforce); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.DetectionCheckEnabled != nil {
+		// 도구 호출 시마다 읽는 스위치라 다음 호출부터 즉시 반영된다.
+		if err := s.m.PG().SetBool(settingDetectionCheckEnabled, *req.DetectionCheckEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.GlobalScanHalt != nil {
+		// worker 도구 훅이 매 호출 읽으므로 실행 중인 작업도 다음 호출부터 즉시 멈춘다.
+		if err := s.m.pg.SetBool(settingGlobalScanHalt, *req.GlobalScanHalt); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ToolRateLimitMin != nil {
+		n := *req.ToolRateLimitMin
+		if n < 0 || n > maxToolRateLimitPerMin {
+			writeErr(w, 400, errToolRateLimitRange)
+			return
+		}
+		if err := s.m.pg.SetSetting(settingToolRateLimit, strconv.Itoa(n)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	// nuclei 브리지 + 정찰 스위치: 하나라도 오면 캐시된 작업 번들을 버려 다음 run 부터 반영.
+	// applyNucleiOverlay 가 필요한 invalidate 까지 처리한다.
+	s.applyNucleiOverlay(settingsNucleiOverlay{
+		Enabled: req.NucleiEnabled, Binary: req.NucleiBinary, Templates: req.NucleiTemplates,
+		TimeoutSeconds: req.NucleiTimeoutSeconds, RateLimit: req.NucleiRateLimit,
+		Severity: req.NucleiSeverity, MaxTargets: req.NucleiMaxTargets,
+	})
+	if req.ReconSeedEnabled != nil {
+		if err := s.m.pg.SetBool(settingReconSeedEnabled, *req.ReconSeedEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ReconFingerprint != nil {
+		if err := s.m.pg.SetBool(settingReconFingerprintEnabled, *req.ReconFingerprint); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if err := s.applyScopeProxyAllow(req.ScopeProxyAllow); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if req.ReconSubdomain != nil {
+		if err := s.m.pg.SetBool(settingReconSubdomainEnabled, *req.ReconSubdomain); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ReconSubdomainWords != nil {
+		if err := s.m.pg.SetSetting(settingReconSubdomainWordlist, strings.TrimSpace(*req.ReconSubdomainWords)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ReconDirbust != nil {
+		if err := s.m.pg.SetBool(settingReconDirbustEnabled, *req.ReconDirbust); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ReconDirbustMax != nil {
+		// 0 이하면 기본값(200)으로 되돌린다(상한 200 은 저장 시점에 정규화).
+		if err := s.m.pg.SetSetting(settingReconDirbustMax, strconv.Itoa(reconDirbustLimit(*req.ReconDirbustMax))); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -3981,6 +4153,47 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 	}
 }
 
+// reportChainNodes 는 보고서 공격 경로 섹션에 필요한 노드(에지의 양 끝 중 의도/사실,
+// 그리고 발견 노드)를 모아 돌려준다. 개별 조회 실패는 건너뛴다.
+func reportChainNodes(store *db.ExplorationStore, edges []db.Edge, findings []*db.Node) []*db.Node {
+	want := map[int64]bool{}
+	for _, n := range findings {
+		if n != nil {
+			want[n.ID] = true
+		}
+	}
+	for _, e := range edges {
+		if e.Rel == db.RelYields {
+			want[e.From] = true
+			want[e.To] = true
+		}
+	}
+	ids := make([]int64, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	out := make([]*db.Node, 0, len(ids))
+	for _, id := range ids {
+		if n, err := store.GetNode(id); err == nil && n != nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// intentAssetsOf 는 자산 라벨 매핑용 의도-자산 연결을 돌려준다. 실패 시 nil.
+func intentAssetsOf(s *Server, taskID int64) []db.IntentAsset {
+	if s.m.Assets() == nil || taskID <= 0 {
+		return nil
+	}
+	items, err := s.m.Assets().IntentAssets(taskID)
+	if err != nil {
+		return nil
+	}
+	return items
+}
+
 func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
@@ -3989,15 +4202,27 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
 	counts := map[string]int{}
+	labels := map[int64]string{}
 	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
-		ns, _ := s.m.Assets().QueryByType(ty, 100000, 0)
-		if len(ns) > 0 {
-			counts[ty] = len(ns)
+		// Report the assets this engagement touched, not the global shared graph:
+		// the asset layer is cross-task, so a global count would describe every
+		// past engagement instead of this one.
+		n, err := s.m.Assets().CountByTask(mustParseTaskID(t.ID), ty)
+		if err == nil && n > 0 {
+			counts[ty] = n
 		}
+	}
+	// 공격 경로 섹션용: 에지 + 참조된 의도/사실 노드 + 자산 라벨. 실패는 무시(섹션이 비게 될 뿐).
+	edges, _ := t.Store.Edges(5000)
+	nodes := reportChainNodes(t.Store, edges, findings)
+	taskID, _ := parseTaskID(t.ID)
+	for _, ia := range intentAssetsOf(s, taskID) {
+		labels[ia.AssetID] = ia.Label
 	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings,
+		Edges: edges, Nodes: nodes, AssetLabels: labels,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

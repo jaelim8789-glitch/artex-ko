@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,25 @@ type Worker struct {
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
 	// per-run basis. nil or 0 = send no cap and let the endpoint decide.
 	maxTokensFn func() int
+	// nuclei is the optional nuclei scan bridge (nil/disabled = no tool).
+	nuclei *NucleiOpts
+	// portScan / httpProbe are the optional recon bridges (nil/disabled = no tool).
+	portScan  *PortScanOpts
+	httpProbe *HTTPProbeOpts
+	// detection / detectionResolve are the detection_check tool and its traffic
+	// source (nil = the tool is not offered).
+	detection        *DetectionCheckOpts
+	detectionResolve func(taskID int64) ([]DetectionExchange, error)
+	// scopeTargetsFn resolves the task's authorized scan targets. nil = no Bash
+	// scope enforcement (the worker can reach any host, as before).
+	scopeTargetsFn func() []string
+	// bashScopeOn resolves whether Bash scope enforcement is on for this run.
+	// nil = on (the default once scopeTargetsFn is set).
+	bashScopeOn func() bool
+	// scanHalted is the global halt switch (Bash + external scan tools). nil = off.
+	scanHalted func() bool
+	// toolRatePerMin is the global external-tool rate limit per minute. nil/0 = unlimited.
+	toolRatePerMin func() int
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -191,6 +211,43 @@ func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = ad
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
 
+// SetNuclei wires the nuclei scan bridge (nil = tool unavailable). Read per run
+// so a settings toggle takes effect without rebuilding the agent.
+func (w *Worker) SetNuclei(o *NucleiOpts) { w.nuclei = o }
+
+// SetPortScan wires the port_scan bridge (nil = tool unavailable).
+func (w *Worker) SetPortScan(o *PortScanOpts) { w.portScan = o }
+
+// SetHTTPProbe wires the http_probe bridge (nil = tool unavailable).
+func (w *Worker) SetHTTPProbe(o *HTTPProbeOpts) { w.httpProbe = o }
+
+// SetDetectionCheck wires the detection_check tool (nil = tool unavailable):
+// the task's recorded traffic is evaluated against the local detections corpus.
+func (w *Worker) SetDetectionCheck(o *DetectionCheckOpts, resolve func(taskID int64) ([]DetectionExchange, error)) {
+	w.detection = o
+	w.detectionResolve = resolve
+}
+
+// SetScopeTargets wires the task's authorized scan targets. Once set, a Bash
+// command naming a host outside this list is blocked before it runs. The
+// resolver is read per tool call, so scope changes take effect mid-run.
+func (w *Worker) SetScopeTargets(fn func() []string) { w.scopeTargetsFn = fn }
+
+// SetBashScopeEnforce wires the settings switch for the Bash scope check.
+// nil = on whenever SetScopeTargets was called.
+func (w *Worker) SetBashScopeEnforce(fn func() bool) { w.bashScopeOn = fn }
+
+// SetGlobalScanHalt wires the global halt switch. Read on every tool call, so
+// flipping it stops a running worker immediately.
+func (w *Worker) SetGlobalScanHalt(fn func() bool) { w.scanHalted = fn }
+
+// SetToolRateLimit wires the global external-tool rate limit (per minute,
+// 0 = unlimited). Read on every tool call.
+func (w *Worker) SetToolRateLimit(fn func() int) { w.toolRatePerMin = fn }
+
+// bashScopeEnabled reports whether the Bash scope check runs (default yes).
+func (w *Worker) bashScopeEnabled() bool { return w.bashScopeOn == nil || w.bashScopeOn() }
+
 // proxyEnv builds the Bash-subprocess env that routes child-command HTTP through
 // the egress proxy (the recording MITM when capture is on, or the global proxy
 // directly when it is off) and, only when a MITM CA is present, makes the common
@@ -285,12 +342,23 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
+// shellSpec is the OS-shell tail: on Windows the Bash tool is executed through
+// PowerShell/cmd, so POSIX-only syntax (cd /d, head, 2>&1 | head -100) fails.
+// Code-owned like artifactSpec — appended by workerSystem, never editable via the
+// DB prompt body, and empty on non-Windows hosts.
+func shellSpec() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	return "\n\n**Shell 环境规约**：本环境是 Windows。Bash 工具实际由 PowerShell/cmd 执行，POSIX 专用语法会直接失败。请用 `Select-Object -First`（代替 head）、`Select-String`（代替 grep -r）、`Get-Content`、`cd C:\\path`（不要用 `cd /d`）等 PowerShell 写法；复杂逻辑请写成 Python 脚本文件再执行。"
+}
+
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + langDirective(resolveOutputLang())
+	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() + langDirective(resolveOutputLang())
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -374,6 +442,46 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// then augment with the agent's visible skills/MCP. During the SDK settlement
 	// phase, Bash is hidden via Settlement.DisabledTools (no local gating needed).
 	base := append(tsx.WorkerTools(), w.extraTools...)
+	// nuclei_scan: optional external scanner bridge. Its target allow-list is
+	// rebuilt per call from the task's assets plus the intent text, so the model
+	// can never point it at a host outside the engagement.
+	var scanAllow func() []string
+	if (w.nuclei != nil && w.nuclei.Enabled) || (w.portScan != nil && w.portScan.Enabled) || (w.httpProbe != nil && w.httpProbe.Enabled) {
+		if as != nil {
+			var intentSummary string
+			var p struct {
+				Summary string `json:"summary"`
+			}
+			if json.Unmarshal(intent.Payload, &p) == nil {
+				intentSummary = p.Summary
+			}
+			scanAllow = func() []string {
+				var out []string
+				if ts, err := as.ScopeTargets(taskID); err == nil {
+					out = append(out, ts...)
+				}
+				if intentSummary != "" {
+					out = append(out, intentSummary)
+				}
+				return out
+			}
+		}
+	}
+	if scanAllow != nil && w.nuclei != nil && w.nuclei.Enabled {
+		base = append(base, ScaffoldNucleiTool(*w.nuclei, scanAllow))
+	}
+	// port_scan / http_probe reuse the identical allow-list.
+	if scanAllow != nil && w.portScan != nil && w.portScan.Enabled {
+		base = append(base, ScaffoldPortScanTool(*w.portScan, scanAllow))
+	}
+	if scanAllow != nil && w.httpProbe != nil && w.httpProbe.Enabled {
+		base = append(base, ScaffoldHTTPProbeTool(*w.httpProbe, scanAllow))
+	}
+	// detection_check: read-only, local matching against detections/. It needs no
+	// allow-list — it never sends anything, only replays recorded exchanges.
+	if w.detection != nil && w.detection.Enabled {
+		base = append(base, ScaffoldDetectionCheckTool(*w.detection, w.detectionResolve))
+	}
 	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
@@ -450,6 +558,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
+		// nuclei_scan 等外部扫描器复用这把 HTTP(S)_PROXY，扫描流量因此同样进留痕库。
 		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
@@ -470,6 +579,19 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
+	}
+	// Bash scope enforcement wraps the per-task hooks (guard first, scope second)
+	// so a command aimed at a host outside this task's assets never runs.
+	var extraScope func() string
+	if w.scopeTargetsFn != nil {
+		opts.Hooks = withScopeGuard(opts.Hooks, w.scopeTargetsFn, w.bashScopeEnabled)
+		runDirForScope := runDir
+		extraScope = func() string { return runDirForScope }
+	}
+	// Global halt switch + tool rate limit sit at the outermost layer: they apply
+	// even when the scope check is off, and are read per call.
+	if w.scanHalted != nil || w.toolRatePerMin != nil {
+		opts.Hooks = withSafetyHooks(opts.Hooks, w.scanHalted, w.toolRatePerMin, extraScope)
 	}
 	if w.tx != nil { // persist raw LLM conversation; one file per worked intent
 		opts.Transcript = w.tx
