@@ -531,6 +531,7 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 	return readTool(
 		"list_assets",
 		"查询资产库：DSL 表达式搜索，或按 id/ids 直取；支持分页。只返回【本任务及直接关联任务】测试范围内的资产。\n"+
+			"**必读：空 {} 或只传 limit/type 会报错**——二选一：① dsl='3002'（裸词全文模糊）或 url=3002；② id=N / ids=[..] 直取。只传 type 时必须同时给 dsl。拿到资产后用其 url（含 IP:端口）发请求。\n"+
 			"DSL：field=value 模糊(ILIKE) | field==value 精确 | field!=value 排除 | 数字字段支持 > >= < <= | 裸词=全文模糊；AND/OR 组合(AND 优先级高)，可用括号分组。资产类型用独立 type 参数，不写进 DSL。\n"+
 			"未传 id/ids 时 dsl 必须非空（不允许无条件全量查询）。\n"+
 			"可用字段：domain(根/子/服务域名)、root_domain、ip、url、page_title、icp、service_name、app_name、method(如 GET/POST)、service_type(http|other)、record_type(如 A/CNAME)、technology(数组，=模糊 ==精确)、port/status_code/company_id(整数)。\n"+
