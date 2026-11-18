@@ -56,6 +56,11 @@ func extractSegmentTargets(seg string) []string {
 		return nil
 	}
 	head := strings.ToLower(verb[1])
+	if strings.ContainsAny(head, `/\`) && !isPathVerb(head) {
+		// The segment head is a file path (`i1991; python probe.py` split at the
+		// quote's ';'): nothing in it names a destination, only its arguments can.
+		return nil
+	}
 	if localOnlyVerbs[head] {
 		return nil
 	}
@@ -94,6 +99,9 @@ func extractSegmentTargets(seg string) []string {
 	// `-x=evil.example.net`, `--resolve host:443:evil.example.net`: hosts glued
 	// to an option name or a colon after '=' never reach the regexes above.
 	for _, m := range reEqGluedHost.FindAllStringSubmatch(q, -1) {
+		if isFileExtensionToken(strings.ToLower(m[1])) {
+			continue
+		}
 		add(m[1])
 	}
 	// `-x=evil.example.net`: the '=' form glued to a short/long option had no
@@ -108,7 +116,14 @@ func extractSegmentTargets(seg string) []string {
 		for _, f := range hostOperands(q) {
 			if isHostish(strings.Trim(f, `"'`)) {
 				add(f)
+				continue
 			}
+			// The permissive dotted pass skips flags, but a file name after a
+			// redirect (`> page.html`) must stay local like any other path.
+			if skipHostToken(strings.Trim(f, `"'`)) {
+				continue
+			}
+			add(f)
 		}
 		if isShellVerb(head) {
 			// The operand of a native shell is a script whose destination the
@@ -125,6 +140,17 @@ func extractSegmentTargets(seg string) []string {
 	return out
 }
 
+// isPathVerb reports a head that is a program path rather than a file argument
+// (`/usr/bin/curl`, `curl.exe`, `C:\tools\nmap.exe`): those are verbs and keep
+// the whole-line scan.
+func isPathVerb(head string) bool {
+	base := head
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	return hostVerbs[base] || localOnlyVerbs[base] || shellWrappers[base] != (shellWrapper{})
+}
+
 // segmentOperands returns the word-split operands of one segment as written,
 // skipping the verb, its flags, wrapped-paren script bodies and every token that
 // carries a path, URL or substitution (those are handled by the regex pass).
@@ -137,6 +163,8 @@ func segmentOperands(seg string) []string {
 	}
 	var out []string
 	skipParenBody := false
+	skipNext := false
+	redirNext := false
 	for _, f := range fields[1:] {
 		if skipParenBody {
 			if strings.Contains(f, ")") {
@@ -150,6 +178,25 @@ func segmentOperands(seg string) []string {
 			}
 			continue
 		}
+		// A redirect/tee/Set-Content target is a path, never a destination:
+		// `> page.html`, `-o index.html`, `-OutFile g2.out`.
+		if redirNext {
+			redirNext = false
+			continue
+		}
+		if isFileTargetToken(f) {
+			redirNext = true
+			continue
+		}
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if r := strings.Trim(f, `"'`); r != "" && r[len(r)-1] == '`' {
+			// PowerShell's line-continuation backtick: the next word is an
+			// operand again, not a continuation of this one.
+			skipNext = true
+		}
 		if strings.HasPrefix(f, "-") && !reEqGluedHost.MatchString(f) {
 			continue
 		}
@@ -159,6 +206,22 @@ func segmentOperands(seg string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// isFileTargetToken reports the tokens that introduce a local write target.
+func isFileTargetToken(f string) bool {
+	l := strings.ToLower(strings.TrimLeft(strings.Trim(f, `"'`), "-"))
+	if l == ">" || l == ">>" || l == "1>" || l == "1>>" || l == "2>" || l == "2>>" ||
+		l == "|" || l == "tee" || l == "out-file" {
+		return true
+	}
+	switch l {
+	case "-o", "--output", "-of", "-oN", "-oX", "-oG", "-oA", "-oj", "-ox",
+		"-outfile", "-outputfile":
+		return true
+	}
+	return strings.HasSuffix(l, "set-content") || strings.HasSuffix(l, "add-content") ||
+		strings.HasSuffix(l, "writealltext") || strings.HasSuffix(l, "appendalltext")
 }
 
 // hostOperands narrows segmentOperands to the ones that name a destination.
@@ -280,12 +343,44 @@ func skipHostToken(s string) bool {
 	if strings.HasPrefix(l, "-") {
 		return !isHostish(strings.TrimLeft(l, "-"))
 	}
-	if strings.ContainsAny(s, `\/`) || strings.HasSuffix(l, ".sh") || strings.HasSuffix(l, ".py") ||
-		strings.HasSuffix(l, ".txt") || strings.HasSuffix(l, ".json") || strings.HasSuffix(l, ".log") ||
-		strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".go") || strings.HasSuffix(l, ".js") {
+	if strings.ContainsAny(s, `\/`) || isFileExtensionToken(l) || strings.HasSuffix(l, ".sh") {
+		return true
+	}
+	if strings.HasSuffix(l, ".py") || strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".go") ||
+		strings.HasSuffix(l, ".js") || strings.HasSuffix(l, ".ts") || strings.HasSuffix(l, ".log") {
 		return true
 	}
 	return !isHostish(s)
+}
+
+// fileExtensionHosts are the file-name suffixes that recur in ordinary recon
+// output (index.html, g2.out, feed.xml, urllib.request) but are not TLDs a scan
+// target would carry. A token ending in one of them is a file, never a host.
+var fileExtensionHosts = map[string]bool{
+	".txt": true, ".json": true, ".html": true, ".htm": true, ".xml": true, ".out": true,
+	".csv": true, ".yaml": true, ".yml": true, ".conf": true, ".ini": true, ".cfg": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true, ".pdf": true,
+	".zip": true, ".tar": true, ".gz": true, ".bak": true, ".sql": true, ".db": true,
+	".request": true, ".response": true, ".pcap": true, ".inc": true,
+}
+
+// isFileExtensionToken reports a token that ends in a known file extension, or
+// whose last label is a file suffix generic enough that no scan target uses it
+// as a TLD (`urllib.request`).
+func isFileExtensionToken(l string) bool {
+	if fileExtensionHosts[extensionOf(l)] {
+		return true
+	}
+	last := l[strings.LastIndex(l, ".")+1:]
+	return last == "request" || last == "pyc"
+}
+
+// extensionOf returns the ".ext" tail of a token ("" when it has no dot).
+func extensionOf(l string) string {
+	if i := strings.LastIndex(l, "."); i >= 0 {
+		return l[i:]
+	}
+	return ""
 }
 
 // isHostish reports whether s is an IPv4/IPv6 literal or a dotted domain name.

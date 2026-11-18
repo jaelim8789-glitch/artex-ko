@@ -317,9 +317,25 @@ func splitShellSegments(s string) []string {
 			out = append(out, unwrapScriptBlock(seg)...)
 		}
 	}
+	var quote byte
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '&':
+		c := s[i]
+		if quote != 0 {
+			// Inside a quoted string a separator is data (`-d "a=1; import
+			// urllib.request"`), unless a PowerShell backtick escapes it.
+			if c == quote {
+				quote = 0
+			} else if c == '`' && i+1 < len(s) {
+				i++
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '&':
 			if i > 0 && s[i-1] == '>' {
 				continue // 2>&1, >&2 — part of a redirection
 			}
@@ -334,10 +350,10 @@ func splitShellSegments(s string) []string {
 			}
 			flush(i)
 			start = i + 1
-		case c == ';' || c == '\n':
+		case ';', '\n':
 			flush(i)
 			start = i + 1
-		case c == '|':
+		case '|':
 			if i+1 < len(s) && s[i+1] == '|' {
 				flush(i)
 				i++
@@ -346,10 +362,12 @@ func splitShellSegments(s string) []string {
 			}
 			flush(i)
 			start = i + 1
-		case c == '\\' && i+1 < len(s) && s[i+1] == '(':
-			flush(i)
-			i++
-			start = i + 1
+		case '\\':
+			if i+1 < len(s) && s[i+1] == '(' {
+				flush(i)
+				i++
+				start = i + 1
+			}
 		}
 	}
 	flush(len(s))
@@ -393,6 +411,14 @@ func inlineSubstitutions(seg, scopeRoot string, depth, budget int) (string, []st
 			continue
 		}
 		if c == '`' {
+			// PowerShell's `n, `t, `" and friends are character escapes, not a
+			// command substitution (`-join "`n"`), so a closing backtick is not
+			// required for them.
+			if i+1 < len(seg) && isPowerShellEscape(seg[i+1]) {
+				b.WriteString(seg[i : i+2])
+				i += 2
+				continue
+			}
 			off := strings.IndexByte(seg[i+1:], '`')
 			if off < 0 {
 				return seg, append(unknown, unknownSubst)
@@ -407,6 +433,16 @@ func inlineSubstitutions(seg, scopeRoot string, depth, budget int) (string, []st
 		i++
 	}
 	return b.String(), unknown
+}
+
+// isPowerShellEscape reports a character that a leading backtick only escapes in
+// PowerShell (“ `n “), never a command substitution.
+func isPowerShellEscape(c byte) bool {
+	switch c {
+	case 'n', 't', 'r', '0', 'a', 'b', 'e', 'f', 'v', '"', '\'', '\\', '$', '`':
+		return true
+	}
+	return false
 }
 
 // recursion parses one substitution/wrapper body, refusing past the budget.
