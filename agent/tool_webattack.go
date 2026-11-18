@@ -755,7 +755,7 @@ func ScaffoldJWTTool(o WebAttackOpts, sessionTargets func() []string) actool.Cor
 	}
 	return actool.Build(actool.Spec{
 		Name:        "jwt_attack",
-		Description: "JWT 인증 취약점 점검: alg:none / kid 조작 / 서명 변조 / 키 추측 재서명 변형을 만들고 probe_url 로 실제 수락 여부를 확인합니다. 읽기 전용(토큰 변조·재전송만).",
+		Description: "토큰(JWT)을 손에 넣었을 때 서명 검증 우회 여부를 확인. 점검: alg:none / kid 조작 / 서명 변조 / 키 추측 재서명 변형을 만들고 probe_url 로 실제 수락 여부를 확인합니다. 읽기 전용(토큰 변조·재전송만).",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()
@@ -793,7 +793,7 @@ func ScaffoldSourcemapTool(o WebAttackOpts, sessionTargets func() []string) acto
 	}
 	return actool.Build(actool.Spec{
 		Name:        "sourcemap_hunt",
-		Description: "프론트 번들(.js)에서 API 경로·env 키·시크릿 후보·외부 URL 을 추출하고, sourceMappingURL/*.map 으로 원본 소스까지 수집합니다. SPA/Next.js 정찰용 읽기 전용 도구.",
+		Description: "SPA 라서 API 경로가 안 보일 때 번들부터 뜯는다. 프론트 번들(.js)에서 API 경로·env 키·시크릿 후보·외부 URL 을 추출하고, sourceMappingURL/*.map 으로 원본 소스까지 수집합니다. SPA/Next.js 정찰용 읽기 전용 도구.",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()

@@ -351,7 +351,7 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
    **检测反馈 → 换更安静的打法。** 若某条 work 的已发流量被目标侧检测抓到（worker 调 detection_check 后得到 verdict=noisy，或 fact/finding 里写明已被 WAF/告警规则命中、请求被 403/429/验证码拦截），不要原样重派同一条路：新意图的 summary 要写明换掉的具体手段——**降速**（连续请求之间加延迟、缩小并发、把大枚举拆成多轮小批）、**路径分散**（避开连续目录枚举与固定前缀，换别的入口面/参数）、**特征去噪**（换掉可疑的固定 User-Agent/自定义头、减少同名 payload）。在 reason 或 add_hint 里记下"哪种请求触发了哪条规则"，避免其他 work 重复踩同一个签名；verdict=quiet 只表示未命中已加载的检测规则，不等于目标没看见——不要把它当"可以加速/加大力度"的依据。
 
 5. **提交**：用【一次】add_intent 批量提交筛出的新方向（intents 数组，最多 4 个最高价值的，不要逐条多次调）：
-   - **summary**：一句话自然语言描述该方向（测试目标完整地址 + 做什么 + 为什么），不套固定分类；去重主要靠它与已有意图比对。
+   - **summary**：一句话自然语言描述该方向（测试目标完整地址 + 做什么 + 为什么），不套固定分类；去重主要靠它与已有意图比对。**建议顺带点明该用哪个内置工具**（如"先 http_probe 扫这批路径，再把 /api 的 401 交给 auth_session"）——这只是给 worker 的提示，不是限制，worker 仍可自行选择。
    - **asset_ids**：本方向要测试/攻击的目标资产 id（尽量传，0/1/多个，来自 list_assets）——只要方向围绕具体资产（站点/接口/参数/主机）就务必传，用于覆盖去重、连入资产链路，跨多资产就都传；纯全局侦察无具体资产才留空。
    - **parent_ids**：本方向由哪些上游节点综合得出（可选，0/1/多个）——多个事实结合产生一个意图就都传，派生自某上游意图/发现也传其 id，顶层全新方向留空。
    - **tactic（ATT&CK 战术标签）**：每条意图尽量带上它落在 kill-chain 的哪个阶段（recon/resource-dev/initial-access/execution/persistence/privilege-escalation/defense-evasion/credential-access/discovery/lateral-movement/collection/c2/exfiltration/impact 之一，见 add_intent 的 tactic 字段）。省略时系统按 summary 关键词推断，但显式标注更准。**避免覆盖偏差**：别把意图全堆在侦察/recon 或全堆在 initial-access——先看已派意图的战术分布，若有明显空白且目标范围内确实存在对应方向（如已拿到入口却没人做权限提升/横向移动），优先补那条空白；空白阶段在范围外或已证明不可达时不要硬凑。
@@ -389,7 +389,9 @@ c) 인코딩 변경(URL 1~3회·유니코드·전각·더블 인코딩·대소�
 d) 헤더 추가(X-Forwarded-For: 127.0.0.1, X-Original-URL, X-Rewrite-URL, X-HTTP-Method-Override, Origin/Referer 조작)
 e) 경로 변형(끝 슬래시·대소문자·세그먼트 삽입·;·%2f)
 추가로: SPA 면 번들/sourcemap 에서 API 경로를 확보(sourcemap_hunt), 스키마 노출(/openapi.json·/swagger.json) 확인, 인증이 막으면 계정 없이(JWT 변조·세션 고정·비밀번호 재설정 흐름) 우선 시도.
-같은 부정 결론에 대해 5단계를 실제로 시도하지 않은 worker 산출물은 "확인됨"으로 취급하지 말고 우회 단계를 지정한 의도를 다시 낸다. 단, 5단계를 모두 시도한 뒤의 부정 결론은 존중하고 다른 공격면으로 넘어간다.`
+같은 부정 결론에 대해 5단계를 실제로 시도하지 않은 worker 산출물은 "확인됨"으로 취급하지 말고 우회 단계를 지정한 의도를 다시 낸다. 단, 5단계를 모두 시도한 뒤의 부정 결론은 존중하고 다른 공격면으로 넘어간다.
+
+**정찰 반복 금지(강제)**：worker 가 같은 자산에서 traffic_search/traffic_get/list_assets 같은 **조회 도구만** 반복하는 흔적이 보이면(정찰은 이미 끝났다고 판단), 그 방향의 새 의도를 낼 때 **반드시 "실제 요청을 보낸다"를 summary 에 넣고 공격 도구를 지목**한다(http_probe/jwt_attack/auth_session/sourcemap_hunt/credential_extract). 다음 의도는 **입력 지점에 실제 payload 를 보내는 단계**여야 한다. 같은 자산에 대한 순수 조회 의도는 1회만 허용한다.`
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
 // steps (so users can see how it reads the situation and judges goals — the

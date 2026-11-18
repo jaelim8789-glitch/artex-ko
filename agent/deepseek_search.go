@@ -146,7 +146,7 @@ func scaffoldDeepSeekSearchTool(key string, client *http.Client, base string) ac
 	}
 	return actool.Build(actool.Spec{
 		Name:        "deepseek_search",
-		Description: fmt.Sprintf("DeepSeek 검색 API로 웹을 검색해 상위 결과의 제목·URL·요약을 돌려줍니다(최대 %d건). 읽기 전용, 외부 네트워크 요청.", deepSeekSearchMaxResults),
+		Description: fmt.Sprintf("제품/CVE 취약점을 모를 때 먼저 검색. DeepSeek 검색 API로 웹을 검색해 상위 결과의 제목·URL·요약을 돌려줍니다(최대 %d건). 읽기 전용, 외부 네트워크 요청.", deepSeekSearchMaxResults),
 		Schema:      schema,
 		ReadOnly:    func(json.RawMessage) bool { return true },
 		Concurrent:  func(json.RawMessage) bool { return true },

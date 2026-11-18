@@ -414,7 +414,7 @@ func ScaffoldCredentialExtractTool(prov func() (llm.Provider, int)) actool.CoreT
 	}
 	return actool.Build(actool.Spec{
 		Name:        "credential_extract",
-		Description: "획득한 원문(ftp 백업, SQLi 덤프, 설정파일)에서 계정/토큰/쿠키를 구조화 추출합니다. 원문에 없는 값은 버리고, 비밀번호/토큰은 마스킹해 반환합니다. 로그인 시도나 요청 전송은 하지 않습니다.",
+		Description: "덤프/백업/설정 원문에서 계정이 보일 때 구조화 추출. 획득한 원문(ftp 백업, SQLi 덤프, 설정파일)에서 계정/토큰/쿠키를 추출합니다. 원문에 없는 값은 버리고, 비밀번호/토큰은 마스킹해 반환합니다. 로그인 시도나 요청 전송은 하지 않습니다.",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()

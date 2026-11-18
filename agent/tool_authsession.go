@@ -471,7 +471,7 @@ func ScaffoldAuthSessionTool(o WebAttackOpts, sessionTargets func() []string) ac
 	}
 	return actool.Build(actool.Spec{
 		Name:        "auth_session",
-		Description: "로그인 1회 후 세션(쿠키/Bearer)을 유지하며 probe_paths 를 재요청해 비로그인 401/403 → 로그인 2xx 로 바뀌는 인증 후 영역을 찾습니다. GET 만, 요청 상한 41회, 간격 300ms, 자격증명은 결과에 표시하지 않습니다.",
+		Description: "로그인 폼/API 를 찾았고 계정 1쌍이 있을 때(1회). 로그인 1회 후 세션(쿠키/Bearer)을 유지하며 probe_paths 를 재요청해 비로그인 401/403 → 로그인 2xx 로 바뀌는 인증 후 영역을 찾습니다. GET 만, 요청 상한 41회, 간격 300ms, 자격증명은 결과에 표시하지 않습니다.",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()

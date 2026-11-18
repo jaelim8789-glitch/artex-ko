@@ -3492,14 +3492,19 @@ func (s *Server) settingsPayload() map[string]any {
 		"recon_dirbust_enabled":    s.m.pg.GetBool(settingReconDirbustEnabled, false),
 		"recon_dirbust_max":        s.reconDirbustMaxRequests(),
 		// nuclei 브리지 설정(설정 페이지 카드가 읽는다).
-		"nuclei_enabled":                     s.m.pg.GetBool(settingNucleiEnabled, false),
-		"nuclei_binary":                      nucleiSetting(s.m.pg, settingNucleiBinary),
-		"nuclei_templates":                   nucleiSetting(s.m.pg, settingNucleiTemplates),
-		"nuclei_timeout_seconds":             atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
-		"nuclei_rate_limit":                  atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
-		"nuclei_severity":                    nucleiSetting(s.m.pg, settingNucleiSeverity),
-		"nuclei_max_targets":                 atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
-		"nuclei_resolved_binary":             nucleiProbe(s.m.pg, settingNucleiBinary),
+		"nuclei_enabled":                  s.m.pg.GetBool(settingNucleiEnabled, false),
+		"nuclei_binary":                   nucleiSetting(s.m.pg, settingNucleiBinary),
+		"nuclei_templates":                nucleiSetting(s.m.pg, settingNucleiTemplates),
+		"nuclei_timeout_seconds":          atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
+		"nuclei_rate_limit":               atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
+		"nuclei_severity":                 nucleiSetting(s.m.pg, settingNucleiSeverity),
+		"nuclei_max_targets":              atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
+		"nuclei_resolved_binary":          nucleiProbe(s.m.pg, settingNucleiBinary),
+		"tool_port_scan_enabled":          s.m.pg.GetBool(settingPortScanEnabled, false),
+		"tool_http_probe_enabled":         s.m.pg.GetBool(settingHTTPProbeEnabled, false),
+		"tool_http_probe_timeout_seconds": atoiOr(nucleiSetting(s.m.pg, settingHTTPProbeTimeout), defaultWebAttackTimeoutSec),
+		"tool_http_probe_insecure":        s.m.pg.GetBool(settingHTTPProbeInsecure, false),
+
 		"web_attack_enabled":                 s.m.pg.GetBool(settingWebAttackEnabled, true),
 		"web_attack_timeout_seconds":         atoiOr(nucleiSetting(s.m.pg, settingWebAttackTimeout), defaultWebAttackTimeoutSec),
 		"web_attack_insecure":                s.m.pg.GetBool(settingWebAttackInsecure, false),
@@ -3617,13 +3622,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NucleiRateLimit      *int    `json:"nuclei_rate_limit"`
 		NucleiSeverity       *string `json:"nuclei_severity"`
 		NucleiMaxTargets     *int    `json:"nuclei_max_targets"`
-		ReconSeedEnabled     *bool   `json:"recon_seed_enabled"`
-		ReconFingerprint     *bool   `json:"recon_fingerprint_enabled"`
-		ScopeProxyAllow      *string `json:"scope_proxy_allow"`
-		ReconSubdomain       *bool   `json:"recon_subdomain_enabled"`
-		ReconSubdomainWords  *string `json:"recon_subdomain_wordlist"`
-		ReconDirbust         *bool   `json:"recon_dirbust_enabled"`
-		ReconDirbustMax      *int    `json:"recon_dirbust_max"`
+		// recon 도구 브리지(운영자가 켜야 도구가 노출된다). nil = 변경 없음.
+		PortScanEnabled     *bool   `json:"tool_port_scan_enabled"`
+		HTTPProbeEnabled    *bool   `json:"tool_http_probe_enabled"`
+		HTTPProbeTimeout    *int    `json:"tool_http_probe_timeout_seconds"`
+		HTTPProbeInsecure   *bool   `json:"tool_http_probe_insecure"`
+		ReconSeedEnabled    *bool   `json:"recon_seed_enabled"`
+		ReconFingerprint    *bool   `json:"recon_fingerprint_enabled"`
+		ScopeProxyAllow     *string `json:"scope_proxy_allow"`
+		ReconSubdomain      *bool   `json:"recon_subdomain_enabled"`
+		ReconSubdomainWords *string `json:"recon_subdomain_wordlist"`
+		ReconDirbust        *bool   `json:"recon_dirbust_enabled"`
+		ReconDirbustMax     *int    `json:"recon_dirbust_max"`
 		// 웹 공격면 도구: jwt_attack/sourcemap_hunt 는 기본 켜짐(읽기 전용),
 		// credential_attack 은 후보 목록이 서버에 있을 때만 켜진다(잠금 위험).
 		WebAttackEnabled        *bool   `json:"web_attack_enabled"`
@@ -3735,6 +3745,34 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ReconDirbustMax != nil {
 		// 0 이하면 기본값(200)으로 되돌린다(상한 200 은 저장 시점에 정규화).
 		if err := s.m.pg.SetSetting(settingReconDirbustMax, strconv.Itoa(reconDirbustLimit(*req.ReconDirbustMax))); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PortScanEnabled != nil {
+		if err := s.m.pg.SetBool(settingPortScanEnabled, *req.PortScanEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.HTTPProbeEnabled != nil {
+		if err := s.m.pg.SetBool(settingHTTPProbeEnabled, *req.HTTPProbeEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.HTTPProbeTimeout != nil {
+		if *req.HTTPProbeTimeout <= 0 {
+			writeErr(w, 400, "tool_http_probe_timeout_seconds must be > 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingHTTPProbeTimeout, strconv.Itoa(*req.HTTPProbeTimeout)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.HTTPProbeInsecure != nil {
+		if err := s.m.pg.SetBool(settingHTTPProbeInsecure, *req.HTTPProbeInsecure); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

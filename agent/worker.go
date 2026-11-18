@@ -386,6 +386,7 @@ func shellSpec() string {
 // when those tools are actually registered, so the prompt never names a tool the
 // model cannot call. It spells out the procedure (not "find bugs") because that
 // is the difference measured between "0 findings" and a real engagement.
+// authSelf mirrors the auth_session half of webAttackBlock: worker.go registers
 func webAttackBlock(jwt, sourcemap, credential bool) string {
 	var b strings.Builder
 	if jwt || sourcemap || credential {
@@ -422,6 +423,98 @@ const redTeamMandate = `
 4. **증거 없으면 finding 아님**: 요청/응답 원문(또는 명령 출력)을 함께 남긴다. "가능성"은 record_fact(confidence=inferred).
 5. **SPA 면 소스부터**: HTML 만 보고 끝내지 말고 번들/sourcemap_hunt 로 API 경로를 확보한 뒤 그 경로를 공격면으로 쓴다.`
 
+// toolChoiceBlock is 段 [B]: the situation→tool map. Description fields say
+// WHAT a tool does; they never said WHEN to reach for it, so the model defaulted
+// to writing a fresh python script per test (task 287: 56 python runs vs 1
+// jwt_attack). This names the already-verified tool for the situation instead of
+// forbidding python — only tools actually registered are named (same gating as
+// webAttackBlock). Budget: 8 mapping lines, under 400 chars
+// (pinned by TestToolChoiceBlock).
+func toolChoiceBlock(httpProbe, jwt, authSession, sourcemap, credential, search, recording bool) string {
+	return toolChoiceBlockCovered(httpProbe || jwt || authSession || sourcemap || credential || search,
+		httpProbe, jwt, authSession, sourcemap, credential, search, recording)
+}
+
+// toolChoiceBlockCovered is toolChoiceBlock plus the one UNCONDITIONAL row
+// ("python only when nothing above fits") that carries the anti-overuse rules.
+// It is only emitted when at least one mapped tool exists (covered=true), so a
+// worker in a task with none of those tools never reads a dangling list.
+func toolChoiceBlockCovered(covered, httpProbe, jwt, authSession, sourcemap, credential, search, recording bool) string {
+	if !covered {
+		return ""
+	}
+	var b strings.Builder
+	add := func(situation, tool string) {
+		b.WriteString("\n- " + situation + " → `" + tool + "`")
+	}
+	if httpProbe {
+		add("여러 경로의 상태/헤더 확인", "http_probe")
+	}
+	switch {
+	case jwt && authSession:
+		add("토큰을 잡았다", "jwt_attack 후 auth_session")
+	case jwt && sourcemap:
+		add("토큰을 잡았다, API 경로도 안 보인다", "jwt_attack, sourcemap_hunt")
+	case jwt:
+		add("토큰을 잡았다", "jwt_attack")
+	case sourcemap:
+		add("SPA 라서 API 경로가 안 보인다", "sourcemap_hunt")
+	}
+	if authSession {
+		add("로그인 폼/API 를 찾았다", "auth_session(1회)")
+	}
+	if credential {
+		add("덤프/백업 원문에 계정이 보인다", "credential_extract")
+	}
+	if search {
+		add("CVE/제품 취약점을 모른다", "deepseek_search")
+	}
+	if recording {
+		add("403/404 를 만났다", "bypass_debt 로 남은 단계 확인")
+	}
+	add("위 도구로 안 되는 맞춤 가공만", "python 스크립트")
+	return toolChoiceHeader() + b.String()
+}
+
+// toolChoiceHeader is the map's one-line preamble (also carries the anti-overuse
+// rules: paths per call, no repeats, no rewrites).
+func toolChoiceHeader() string {
+	return "\n\n**상황→도구**(이미 있는 도구로 되는 일을 python 으로 다시 만들지 말 것; http_probe 경로 1회 10개 이하, 같은 경로·같은 python 재작성 금지)："
+}
+
+// toolChoiceFull renders the widest form the model ever reads (all tools
+// registered; jwt+sourcemap share one row), used by the size/row tests.
+func toolChoiceFull() string {
+	return toolChoiceBlockCovered(true, true, true, true, true, true, true, true)
+}
+
+// toolChoiceEachRow renders every mapped tool on its own row — the true worst
+// case for the 8-row / 400-char budget (7 tools + the python fallback row).
+func toolChoiceEachRow() string {
+	var b strings.Builder
+	add := func(situation, tool string) { b.WriteString("\n- " + situation + " → `" + tool + "`") }
+	add("여러 경로의 상태/헤더 확인", "http_probe")
+	add("토큰을 잡았다", "jwt_attack")
+	add("로그인 폼/API 를 찾았다", "auth_session(1회)")
+	add("SPA 라서 API 경로가 안 보인다", "sourcemap_hunt")
+	add("덤프/백업 원문에 계정이 보인다", "credential_extract")
+	add("CVE/제품 취약점을 모른다", "deepseek_search")
+	add("403/404 를 만났다", "bypass_debt 로 남은 단계 확인")
+	add("위 도구로 안 되는 맞춤 가공만", "python 스크립트")
+	return toolChoiceHeader() + b.String()
+}
+
+// insertToolChoice places blk at the END of the worker system prompt. It must
+// run before the caller appends the per-run intent/overview block (worker.go
+// Build), so the map stays inside the cached static prefix on prefix-caching
+// providers.
+func insertToolChoice(sys, blk string) string {
+	if blk == "" {
+		return sys
+	}
+	return sys + blk
+}
+
 // workerOpsec is the anti-detection block distilled from upstream 2290acf
 // (opsecPromptBlock): only the traffic-evasion rules our shell_rules.go and
 // detection_check guidance do not already carry. Plain curl, inline python and
@@ -453,14 +546,18 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 
 // workerSystemWithWebAttack appends the web attack-surface notes [B] and the
 // procedure mandate [B] ONLY when those tools are registered, then falls back to
-// workerSystem so the shared tails keep their order.
+// workerSystem so the shared tails keep their order. The situation→tool map rides
+// with the mandate (red-team procedure) and is gated per registered tool.
 func workerSystemWithWebAttack(proxyAddr, caCert, dataDir, runDir string, jwt, sourcemap, credential bool) string {
 	if !jwt && !sourcemap && !credential {
 		return workerSystem(proxyAddr, caCert, dataDir, runDir)
 	}
+	webAttack := jwt || sourcemap // worker.go registers jwt/sourcemap/auth_session together
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
-		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate + workerOpsec(caCert != "") + langDirective(resolveOutputLang())
+		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate +
+		toolChoiceBlockCovered(webAttack || credential, false, jwt, webAttack, sourcemap, credential, false, caCert != "") +
+		workerOpsec(caCert != "") + langDirective(resolveOutputLang())
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -639,9 +736,18 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
 	// Only name the web attack tools in the prompt when they are actually offered.
+	// webAttackBlock already carries the map for the web tools; when it is off,
+	// http_probe / deepseek_search may still be offered, so the map is inserted
+	// after the code-owned shellSpec tail (last before the intent block).
 	webOn := scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled
 	credOn := scanAllow != nil && w.credential != nil && w.credential.Enabled
 	sysBody := workerSystemWithWebAttack(w.proxyAddr, w.proxyCACert, w.workDir, runDir, webOn, webOn, credOn)
+	if !webOn {
+		searchOn := w.webSearch.Enabled
+		httpOn := scanAllow != nil && w.httpProbe != nil && w.httpProbe.Enabled
+		sysBody = insertToolChoice(sysBody, toolChoiceBlockCovered(
+			credOn || searchOn || httpOn, httpOn, false, false, false, credOn, searchOn, w.proxyCACert != ""))
+	}
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}

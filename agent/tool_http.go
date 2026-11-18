@@ -360,7 +360,7 @@ func ScaffoldHTTPProbeTool(o HTTPProbeOpts, sessionTargets func() []string) acto
 	}
 	return actool.Build(actool.Spec{
 		Name:        "http_probe",
-		Description: "대상 URL 의 HTTP 응답 헤더를 경량 프로브합니다(GET/HEAD). 응답 본문은 반환하지 않고 status·선별 헤더·title·content_length·elapsed_ms 만 돌려줍니다. HTTP_PROXY/HTTPS_PROXY 환경변수를 그대로 따르므로 별도 프록시 옵션은 없습니다.",
+		Description: "여러 경로의 상태/헤더만 빠르게 훑을 때(본문 불필요). 대상 URL 의 HTTP 응답 헤더를 경량 프로브합니다(GET/HEAD). 응답 본문은 반환하지 않고 status·선별 헤더·title·content_length·elapsed_ms 만 돌려줍니다. HTTP_PROXY/HTTPS_PROXY 환경변수를 그대로 따르므로 별도 프록시 옵션은 없습니다.",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()
