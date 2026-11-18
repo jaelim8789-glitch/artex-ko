@@ -3443,9 +3443,11 @@ func (s *Server) settingsPayload() map[string]any {
 	// 사용자 대면 출력 언어: 런타임 설정값 > config.Language() 기본값(ARTEX_LANG·설정 파일·한국어).
 	outputLang := s.outputLanguage()
 	return map[string]any{
-		"output_language":          outputLang, // 사용자 대면 출력 언어(en/ko/zh/es)
-		"traffic_capture":          s.m.TrafficEnabled(),
-		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
+		"output_language":       outputLang, // 사용자 대면 출력 언어(en/ko/zh/es)
+		"traffic_capture":       s.m.TrafficEnabled(),
+		"agent_traffic_binding": s.m.pg.GetBool(settingAgentTrafficBinding, false),
+		// report_finding 결정론 재확인(기본 켜짐). finding 단위로 매번 읽어 즉시 적용된다.
+		"finding_verify_enabled":   s.m.pg.GetBool(settingFindingVerify, true),
 		"llm_record":               s.m.LLMRecordEnabled(),
 		"web_search_enabled":       on,
 		"web_search_backend":       backend,
@@ -3567,7 +3569,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture      *bool `json:"traffic_capture"`
 		AgentTrafficBinding *bool `json:"agent_traffic_binding"`
-		LLMRecord           *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
+		// report_finding 결정론 재확인 스위치(기본 켜짐). finding 마다 읽으므로 즉시 적용.
+		FindingVerify *bool `json:"finding_verify_enabled"`
+		LLMRecord     *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled *bool   `json:"web_search_enabled"`
@@ -3960,6 +3964,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.m.pg.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingVerify != nil {
+		// finding 마다 읽는 스위치라 다음 report_finding 부터 즉시 반영된다.
+		if err := s.m.pg.SetBool(settingFindingVerify, *req.FindingVerify); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

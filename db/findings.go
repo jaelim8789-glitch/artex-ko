@@ -650,6 +650,17 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	return f, nil
 }
 
+// SetFindingVerification stores the deterministic re-check verdict on a finding.
+// It is display-only: row existence and triage status are untouched, and a
+// missing row is not an error (the finding may have been deleted meanwhile).
+func (d *DB) SetFindingVerification(ctx context.Context, findingID int64, verification string) error {
+	if findingID <= 0 {
+		return nil
+	}
+	_, err := d.ExecContext(ctx, `UPDATE findings SET verification=$2::jsonb WHERE id=$1`, findingID, verification)
+	return err
+}
+
 // DeleteFinding removes a finding entirely: the standalone findings row and its
 // originating exploration node (kind='finding'), so it disappears from the findings
 // list, the per-task 发现 Tab, and the exploration graph alike. Deleting the node

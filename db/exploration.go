@@ -186,6 +186,15 @@ func (d *DB) Exploration(id int64) *ExplorationStore { return &ExplorationStore{
 
 func (s *ExplorationStore) ID() int64 { return s.expID }
 
+// DB returns the handle this store was opened from, for the few post-hoc writes
+// (finding verification) that address a row by its own id, not the exploration.
+func (s *ExplorationStore) DB() (*DB, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("no database handle")
+	}
+	return s.db, nil
+}
+
 // Root returns the exploration's description and goal.
 func (s *ExplorationStore) Root() (description, goal string, err error) {
 	var d sql.NullString

@@ -1416,6 +1416,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			t.notify()
 		}
 		t.writes.Findings++
+		// Deterministic re-check: attached as a field, never a gate. A verifier
+		// failure or a slow target must not undo a committed finding.
+		var verification *FindingVerification
+		if t.ts != nil && findingVerificationEnabled() {
+			fv := t.findingVerifier(recorded, input).verifyAndSave(ctx, input)
+			verification = &fv
+		}
 		// Keep the first line's node-ID contract for existing reporter triggers.
 		for i := range recorded.Traffic.Bindings {
 			recorded.Traffic.Bindings[i].Snapshot.ReqHead = ""
@@ -1423,9 +1430,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}
 		result := struct {
 			*db.RecordedFinding
-			EvidenceStatus string `json:"evidence_status"`
-			EvidenceNote   string `json:"evidence_note,omitempty"`
-		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
+			EvidenceStatus string               `json:"evidence_status"`
+			EvidenceNote   string               `json:"evidence_note,omitempty"`
+			Verification   *FindingVerification `json:"verification,omitempty"`
+		}{RecordedFinding: recorded, EvidenceStatus: "bound", Verification: verification}
+		if verification != nil && verification.Verdict == FindingFailed {
+			result.EvidenceNote = "漏洞已保存。平台确定性复核与 evidence 不一致（见 verification）：不要重复上报同一漏洞，先用工具重新核实现状再决定补充证据。"
+		}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "漏洞已保存，未绑定流量。TCP/无包情形可正常继续；若已有核实的 HTTP 流量，请用可用的 bind_finding_traffic 或漏洞页面补绑，再完成证据交接。不要重复创建漏洞。"
