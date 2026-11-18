@@ -12,6 +12,80 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
+// prompt-list caps: every list that rides the graph_overview snapshot is rendered
+// into the planner's user turn AND the worker's launch message on EVERY round. Long
+// tasks pile these up (upstream issue #137: two benchmark tasks burned 24M/19.8M
+// input tokens in 1.5h, 83% cache_read — the same oversized block re-sent each
+// round). Each list keeps its existing item cap AND gets a rune cap + per-summary
+// rune cap; whatever is dropped is announced with an explicit "N件省略" line so the
+// model knows to page it in via list_facts / list_findings / node_detail.
+const (
+	plannerPromptSummaryRunes = 240   // per-summary rune cap in the snapshot lists (recent_facts / intents / findings)
+	plannerPromptIntentsRunes = 6_000 // shared rune budget: running_intents → open_intents → recent_done_intents (consumed in that order)
+	plannerPromptRecentRunes  = 2_000 // slice of plannerPromptIntentsRunes reserved for recent_done_intents (dedup depends on it)
+	plannerPromptFactsRunes   = 4_000 // rune cap for recent_facts
+	plannerPromptFindingRunes = 2_000 // rune cap for finding_list
+	plannerPromptGoalsRunes   = 2_000 // rune cap for goals
+	plannerPromptHintsRunes   = 4_000 // rune cap for hints (human strategic notes — kept generous)
+)
+
+// capSummaryRunes rune-caps a snapshot summary. Full text stays one node_detail(id)
+// away; the ellipsis marks that this one was cut.
+func capSummaryRunes(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	r := []rune(s)
+	if len(r) <= plannerPromptSummaryRunes {
+		return s
+	}
+	return string(r[:plannerPromptSummaryRunes]) + "…"
+}
+
+// capOverviewItems keeps at most `items` entries of a snapshot list that fit in
+// `budget` runes (per-entry JSON length). It returns the kept slice plus the number
+// of dropped entries. budget<=0 means "no rune cap, only the item cap".
+func capOverviewItems(list []map[string]any, items, budget int) ([]map[string]any, int) {
+	if items > 0 && len(list) > items {
+		list = list[:items]
+	}
+	if budget <= 0 {
+		return list, 0
+	}
+	used, keep := 0, 0
+	for _, m := range list {
+		b, _ := json.Marshal(m)
+		n := len([]rune(string(b)))
+		if used+n > budget {
+			break
+		}
+		used += n
+		keep++
+	}
+	return list[:keep], len(list) - keep
+}
+
+// omittedNotice is the explicit "we cut N" line appended to a truncated snapshot
+// list, naming the read tool that pages the full set back in. Without it the model
+// silently believes it saw everything and mis-plans dedup/coverage.
+func omittedNotice(n int, what, how string) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("...共省略 %d 条%s（上下文体积上限；完整内容用 %s 按需查询）", n, what, how)
+}
+
+// overviewListRunes is the JSON length (in runes) of a snapshot list, used to share
+// one rune budget across several lists.
+func overviewListRunes(list []map[string]any) (int, error) {
+	b, err := json.Marshal(list)
+	if err != nil {
+		return 0, err
+	}
+	return len([]rune(string(b))), nil
+}
+
 // compactIntents distills intents to {id, summary, state, asset_ids, parents,
 // yields} so the planner sees both the direction and its LINEAGE — parents (the
 // upstream nodes it derived from: facts/intents/findings) and yields (the facts/
@@ -22,7 +96,7 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 	for _, n := range ns {
 		var p map[string]any
 		_ = json.Unmarshal(n.Payload, &p)
-		m := map[string]any{"id": n.ID, "summary": p["summary"], "state": n.State}
+		m := map[string]any{"id": n.ID, "summary": capSummaryRunes(p["summary"]), "state": n.State}
 		if n.Inherited {
 			m["source_task_id"] = n.SourceTaskID
 			m["inherited"] = true
@@ -359,9 +433,13 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	for _, g := range goals {
 		var p map[string]any
 		_ = json.Unmarshal(g.Payload, &p)
-		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
+		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": capSummaryRunes(p["text"])})
 	}
-	out["goals"] = gsum
+	goalsOut, goalsDropped := capOverviewItems(gsum, 0, plannerPromptGoalsRunes)
+	out["goals"] = goalsOut
+	if goalsDropped > 0 {
+		out["goals_omitted"] = omittedNotice(goalsDropped, " 目标（本轮态势只带前几条）", "list_goals / node_detail(id)")
+	}
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
 	// planner reads them every round when generating intents (否则只写不读).
 	hints, _ := t.ts.ListByKind(db.KindHint, 50)
@@ -369,13 +447,17 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	for _, h := range hints {
 		var p map[string]any
 		_ = json.Unmarshal(h.Payload, &p)
-		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
+		hint := map[string]any{"id": h.ID, "state": h.State, "text": capSummaryRunes(p["text"])}
 		if findingTrafficBindingEnabled() && p["traffic_refs"] != nil {
 			hint["traffic_refs"] = p["traffic_refs"]
 		}
 		hsum = append(hsum, hint)
 	}
-	out["hints"] = hsum
+	hintsOut, hintsDropped := capOverviewItems(hsum, 0, plannerPromptHintsRunes)
+	out["hints"] = hintsOut
+	if hintsDropped > 0 {
+		out["hints_omitted"] = omittedNotice(hintsDropped, " 战略提示（hints）", "node_detail(id)")
+	}
 	// lineage from the exploration edges: an intent's parents (what it
 	// derived_from — possibly several facts combined) and its yields (the
 	// facts/findings it produced). factFrom maps a fact → the intent that
@@ -410,7 +492,6 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	hidden := func(id int64) bool { _, c := covered[id]; return c && !hotAtRender[id] }
 	const openIntentsCap = 30
 	fr, _ := t.ts.Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
-	out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
 	all, _ := t.ts.ListByKind(db.KindIntent, 300)
 	var running, recentDone []*db.Node
 	for _, n := range all {
@@ -424,7 +505,24 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 			recentDone = append(recentDone, n) // 最新在前（all 按 id 降序）；折叠的已剔除，输出时截最新 N
 		}
 	}
-	out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
+	// 意图列表是本提示里体积最大的一块 → 共用一份 rune 预算：running 优先占，其次
+	// open(frontier)，recent_done 预留 plannerPromptRecentRunes（去重靠它，不能被抢光）。
+	// 被截的条数写进 *_omitted 告知模型，别把"没显示"当成"没派过"（去重会因此失效）。
+	intentBudget := plannerPromptIntentsRunes - plannerPromptRecentRunes
+	runningOut, runningDropped := capOverviewItems(compactIntents(running, parentsOf, yieldsOf), 0, intentBudget)
+	runningCost, _ := overviewListRunes(runningOut)
+	intentBudget -= runningCost
+	out["running_intents"] = runningOut
+	if runningDropped > 0 {
+		out["running_intents_omitted"] = omittedNotice(runningDropped, " running 意图", "node_detail(id)")
+	}
+	openOut, openDropped := capOverviewItems(compactIntents(fr, parentsOf, yieldsOf), openIntentsCap, intentBudget)
+	openCost, _ := overviewListRunes(openOut)
+	intentBudget -= openCost
+	out["open_intents"] = openOut
+	if openDropped > 0 {
+		out["open_intents_omitted"] = omittedNotice(openDropped, " open 意图", "node_detail(id)")
+	}
 	// done_intents_total：已结束意图（done/blocked/exhausted）总数，与 recent_done_intents
 	// 平行命名——后者只是它的最新窗口截断视图。两键并排即自描述："看到的是 N/总数"，
 	// 让 planner 去重时别把"没显示"当成"没派过"，无需在提示词里另行解释。
@@ -457,14 +555,17 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		}
 		var fp map[string]any
 		_ = json.Unmarshal(n.Payload, &fp)
-		m := map[string]any{"id": n.ID, "summary": fp["summary"]}
+		m := map[string]any{"id": n.ID, "summary": capSummaryRunes(fp["summary"])}
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // 本漏洞由哪个意图产生
 		}
 		findingList = append(findingList, m)
 	}
-	out["finding_list"] = findingList
-	// recent_facts：非折叠事实里最新的一窗（≤N，factNodes 按 id 降序即最新在前）。已折进
+	findingOut, findingDropped := capOverviewItems(findingList, findingListCap, plannerPromptFindingRunes)
+	out["finding_list"] = findingOut
+	if findingDropped > 0 {
+		out["finding_list_omitted"] = omittedNotice(findingDropped, " 漏洞（finding_list 只给最新一窗）", "list_findings")
+	} // recent_facts：非折叠事实里最新的一窗（≤N，factNodes 按 id 降序即最新在前）。已折进
 	// digest 且仍冷的（hidden）走 cold_digests，不在此重复。每条 {id, summary, from_intent?,
 	// confidence?}；evidence 等详情用 node_detail(id)。更早的用 list_facts 翻。
 	const recentFactsCap = 20
@@ -490,14 +591,19 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		}
 		recentFacts = append(recentFacts, m)
 	}
-	out["recent_facts"] = recentFacts
-	// recent_done_intents：非折叠的已结束意图里最新的一窗（≤N，recentDone 已按 id 降序）。
-	// 更早的看 done_intents_total 计数 + node_detail(id)。
-	const recentDoneCap = 12
-	if len(recentDone) > recentDoneCap {
-		recentDone = recentDone[:recentDoneCap]
+	recentFactsOut, recentFactsDropped := capOverviewItems(recentFacts, recentFactsCap, plannerPromptFactsRunes)
+	out["recent_facts"] = recentFactsOut
+	if recentFactsDropped > 0 {
+		out["recent_facts_omitted"] = omittedNotice(recentFactsDropped, " 事实（recent_facts 只给最新一窗）", "list_facts")
 	}
-	out["recent_done_intents"] = compactIntents(recentDone, parentsOf, yieldsOf)
+	// recent_done_intents：非折叠的已结束意图里最新的一窗（≤N，recentDone 已按 id 降序）。
+	// 更早的看 done_intents_total 计数 + node_detail(id)。与 running/open 共用剩余预算。
+	const recentDoneCap = 12
+	recentDoneOut, recentDoneDropped := capOverviewItems(compactIntents(recentDone, parentsOf, yieldsOf), recentDoneCap, plannerPromptRecentRunes)
+	out["recent_done_intents"] = recentDoneOut
+	if recentDoneDropped > 0 {
+		out["recent_done_intents_omitted"] = omittedNotice(recentDoneDropped, " 已结束意图", "node_detail(id)")
+	}
 	// cold-digest §6.1: 折叠冷区的 digest body，按最新成员时间降序取前 N；被截的更旧 digest
 	// 只给裸 id（仍可 expand_digest 展开），避免冷区唯一出口被无限拉长。
 	const coldDigestsCap = 15
@@ -870,11 +976,13 @@ func inheritedIntentSummaryState(state string) bool {
 }
 
 // compactNode distills any exploration node to id + summary + state, dropping the
-// big detail/evidence (fetch that on demand via node_detail).
+// big detail/evidence (fetch that on demand via node_detail). The summary is
+// rune-capped: the snapshot is re-sent every round, so one runaway summary must not
+// bloat it (full text via node_detail(id)).
 func compactNode(n *db.Node) map[string]any {
 	var p map[string]any
 	_ = json.Unmarshal(n.Payload, &p)
-	m := map[string]any{"id": n.ID, "state": n.State, "summary": p["summary"]}
+	m := map[string]any{"id": n.ID, "state": n.State, "summary": capSummaryRunes(p["summary"])}
 	if n.Inherited {
 		inheritedMap(m, n.SourceTaskID)
 	}
