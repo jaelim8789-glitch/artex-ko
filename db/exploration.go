@@ -375,6 +375,20 @@ WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	return n, nil
 }
 
+// ReopenBlockedExhaustedIntents flips EVERY 'blocked' or 'exhausted' intent in
+// this exploration back to 'open' (batch "resume": both states were stopped by an
+// error rather than finished). 'stopped' is a human pause/cancel and stays put.
+// Returns the number reopened; kept graph writes and transcripts are preserved.
+func (s *ExplorationStore) ReopenBlockedExhaustedIntents() (int64, error) {
+	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL
+WHERE exploration_id=$1 AND kind='intent' AND state IN ('blocked','exhausted')`, s.expID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 func (s *ExplorationStore) SetIntentState(id int64, state string) error {
 	// terminal states stamp completed_at; reopening (back to open/running) clears it.
 	terminal := state == "done" || state == "blocked" || state == "exhausted" || state == "stopped"

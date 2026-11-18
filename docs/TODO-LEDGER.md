@@ -12,11 +12,12 @@
 | 카테고리 | 항목 수 | ✅ | 🔄 | ⬜ |
 |---|---|---|---|---|
 | A. 안전장치 | 3 | 3 | 0 | 0 |
-| B. 공격 성과 | 5 | 2 | 1 | 2 |
-| C. 관측성 | 2 | 1 | 0 | 1 |
-| **합계** | **10** | **6** | **1** | **3** |
+| B. 공격 성과 | 5 | 3 | 1 | 1 |
+| C. 관측성 | 2 | 2 | 0 | 0 |
+| **합계** | **10** | **8** | **1** | **1** |
 
-> 2026-11-18: A1·A2·A3·B2·B4·C1 완료(6). B1 코드 수정 완료·실측 대기(🔄). 남은 것: B1 실측, B3, B5, C2.
+> 2026-11-19: A1·A2·A3·B2·B3·B4·C1·C2 완료(8). 코드 완료·실측 대기: B1, B5. 남은 미착수: 없음.
+> 실측(엔진 기동 + 과금) 없이는 ✅로 올릴 수 없는 항목: B1의 "호출>0·auth_gained", B5의 "CVE fact 생성".
 
 ---
 
@@ -68,14 +69,15 @@
   - [x] 단위 테스트(경고 발생/미발생) — `go test ./agent/ -run TestRecon` 10건 PASS (클린 워크트리)
   - [x] 강제는 하지 않고 경고만(부하 방지) — 차단/거부 코드 없음
 
-### B3. 계정 없는 대상 인증 우회 3종 (auth_bypass) — ⬜ 미착수
+### B3. 계정 없는 대상 인증 우회 3종 (auth_bypass) — ✅ 완료
 - 소요: 2시간 / 위험: 낮음 / 의존: 없음
+- 진행: `agent/tool_authbypass.go` + `agent/tool_authbypass_test.go` (worker.go 등록 1줄·webAttackBlock 플래그 1개). JWT kid 는 `jwt_attack`(tool_webattack.go:197-204)에 이미 있어 **중복 구현하지 않고 제외**.
 - DoD:
-  - [ ] 세션 고정 검사(로그인 전후 쿠키 비교)
-  - [ ] 비밀번호 재설정 흐름 Host 헤더 조작 검사
-  - [ ] JWT kid 경로 조작 검사
-  - [ ] httptest 양성/음성 각 3케이스
-  - [ ] 범위 검사(webAttackAllow) 재사용, 요청 1회 제한
+  - [x] 세션 고정 검사(로그인 전후 쿠키 비교) — `RunSessionFixation`, 요청 2회
+  - [x] 비밀번호 재설정 흐름 Host 헤더 조작 검사 — `RunResetHostOverride`, 요청 1회, redirect 미추적
+  - [x] JWT kid 경로 조작 검사 — 기존 `jwt_attack` 이 담당(중복 금지), auth_bypass 프롬프트/오류 문구에서 위임 안내
+  - [x] httptest 양성 3 / 음성 3 (+범위 위반·채널 위임 2)
+  - [x] 범위 검사(webAttackAllow) 재사용, 요청 1회 제한 
 
 ### B4. finding 오탐 자동 처리 — ✅ 완료
 - 소요: 1시간 / 위험: 중 / 의존: 없음
@@ -86,13 +88,15 @@
   - [x] 설정 `finding_verify_auto_fp` (기본 **false**) — `/api/settings` GET/PUT
   - [x] 테스트로 2회 실패 → 전환 확인 — `TestFindingVerify*` PASS (실DB, cleanup 후 잔여 0건)
 
-### B5. CVE → PoC 자동 연결 — ⬜ 미착수
+### B5. CVE → PoC 자동 연결 — 🔄 코드 완료, 실측 대기
 - 소요: 4~6시간 / 위험: 중 / 의존: 웹검색(있음)
+- 구현: `agent/version_ladder.go` — `extractVersionHints`(배너·X-Powered-By·번들 파일명에서 제품/버전 추출) + `renderVersionLadder`(4단계 사다리, "CVE 번호를 지어내지 마라" 명시). `planner.go` 에 한 줄 연결.
 - DoD:
-  - [ ] 핑거프린트(버전)를 planner 상황 블록에 강조
-  - [ ] `deepseek_search` 로 CVE 검색 → fact 기록
-  - [ ] nuclei 태그 스캔 또는 수동 검증 intent 발급
-  - [ ] Juice Shop 20.4.0 등에서 CVE fact 생성 확인
+  - [ ] 핑거프린트(버전)를 planner 상황 블록에 강조 — 코드는 완료했으나 **실제 그래프에서 버전 문자열이 노출되는지 미확인**
+  - [ ] `deepseek_search` 로 CVE 검색 → fact 기록 — 프롬프트 지시만, 실측 미검증
+  - [ ] nuclei 태그 스캔 또는 수동 검증 intent 발급 — 프롬프트 지시만
+  - [ ] Juice Shop 20.4.0 등에서 CVE fact 생성 확인 — **미측정**
+- 한계: `graphOverviewData()` 반환값을 `%v` 로 문자열화해 버전을 찾는다. 실제 구조체 필드 파싱이 아니므로 **오탐/누락 가능성 있음**. 테스트 4종 PASS(추출·노이즈 제외·중복·사다리 렌더).
 
 ---
 
@@ -106,12 +110,14 @@
   - [x] 403/404 경로 + 시도한 우회 단계 + 남은 단계 표 (`paths[].statuses/steps_done/remaining`)
   - [x] 리포트에 섹션 추가 (`## 실패 지도`, TOC 4번)
 
-### C2. 태스크 이어하기 — ⬜ 미착수
+### C2. 태스크 이어하기 — ✅ 완료
 - 소요: 2시간 / 위험: 중 / 의존: 없음
+- 구현: `db/exploration.go` `ReopenBlockedExhaustedIntents()` / `server/task_resume.go` / `POST /api/tasks/{id}/resume` 라우트 1줄
 - DoD:
-  - [ ] 기존 `rerun-blocked` API 동작 확인
-  - [ ] 맥락(이전 fact) 유지 여부 검증
-  - [ ] 미흡하면 blocked/exhausted 만 재개하는 경로 추가
+  - [x] 기존 `rerun-blocked` API 동작 확인 — `ReopenBlockedIntents()` 는 **blocked 만** 재개하고 exhausted/stopped 는 무시(실DB SQL 확인). 재개 0건이면 태스크를 살리지 않음.
+  - [x] 맥락(이전 fact) 유지 여부 검증 — transcript 키가 intent id 로 고정 + `继续执行。` 재개 이력 실측(`data/transcripts/exp313-worker-i2397.jsonl`). reopen 은 intent state 만 바꾸고 fact 노드/edge 미변경.
+  - [x] 미흡하면 blocked/exhausted 만 재개하는 경로 추가 — `resume` 은 blocked+exhausted, **stopped 는 제외**(사람이 누른 정지). `TestTaskResume*` 4/4 PASS
+- 한계: 엔진이 실제로 이어서 실행하는지는 실태스크 기동(과금) 필요 — **미검증**. admitTask 승인 경로까지만 확인.
 
 ---
 

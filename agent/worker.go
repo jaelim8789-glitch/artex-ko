@@ -390,9 +390,9 @@ func shellSpec() string {
 // auth_session note is keyed on its own flag rather than riding on sourcemap:
 // gated on sourcemap it silently disappeared whenever that one tool was off,
 // leaving a registered tool with no prompt hint at all.
-func webAttackBlock(jwt, sourcemap, authSession, credential bool) string {
+func webAttackBlock(jwt, sourcemap, authSession, credential, authBypass bool) string {
 	var b strings.Builder
-	if jwt || sourcemap || authSession || credential {
+	if jwt || sourcemap || authSession || credential || authBypass {
 		b.WriteString("\n\n**웹 공격면 도구**：")
 	}
 	if jwt {
@@ -406,6 +406,9 @@ func webAttackBlock(jwt, sourcemap, authSession, credential bool) string {
 	}
 	if credential {
 		b.WriteString("\n- credential_attack：저속 자격증명 스프레이. 후보 목록은 운영자가 등록한 것만 쓰이며 **네가 목록을 지정할 수 없습니다**. 짧은 목록 × 3초 이상 간격 × 호출당 상한이 강제됩니다. 대상이 잠금 정책을 걸면 즉시 중단하고 429/403 을 사실로 기록하십시오.")
+	}
+	if authBypass {
+		b.WriteString("\n- auth_bypass：계정이 **없을 때** 인증 우회 2종. channel=session_fixation(고정 쿠키 1개를 로그인 전후로 비교, 요청 2회) / channel=reset_host(비밀번호 재설정 요청에 조작 Host 헤더, 요청 1회). JWT kid 경로 조작은 auth_bypass 가 아니라 jwt_attack 이 담당합니다.")
 	}
 	return b.String()
 }
@@ -554,15 +557,22 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 // workerSystem so the shared tails keep their order. The situation→tool map rides
 // with the mandate (red-team procedure) and is gated per registered tool.
 func workerSystemWithWebAttack(proxyAddr, caCert, dataDir, runDir string, jwt, sourcemap, credential bool) string {
-	if !jwt && !sourcemap && !credential {
+	return workerSystemWithWebAttackBypass(proxyAddr, caCert, dataDir, runDir, jwt, sourcemap, credential, jwt || sourcemap)
+}
+
+// workerSystemWithWebAttackBypass is workerSystemWithWebAttack with auth_bypass
+// keyed on its own flag: it is registered with jwt/sourcemap and must carry its
+// prompt note whenever it exists.
+func workerSystemWithWebAttackBypass(proxyAddr, caCert, dataDir, runDir string, jwt, sourcemap, credential, authBypass bool) string {
+	if !jwt && !sourcemap && !credential && !authBypass {
 		return workerSystem(proxyAddr, caCert, dataDir, runDir)
 	}
 	webAttack := jwt || sourcemap // worker.go registers jwt/sourcemap/auth_session together
 	authSession := webAttack
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
-		webAttackBlock(jwt, sourcemap, authSession, credential) + redTeamMandate +
-		toolChoiceBlockCovered(webAttack || credential, false, jwt, webAttack, sourcemap, credential, false, caCert != "") +
+		webAttackBlock(jwt, sourcemap, authSession, credential, authBypass) + redTeamMandate +
+		toolChoiceBlockCovered(webAttack || credential || authBypass, false, jwt, webAttack, sourcemap, credential, false, caCert != "") +
 		workerOpsec(caCert != "") + langDirective(resolveOutputLang())
 }
 
@@ -691,7 +701,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	// jwt_attack / sourcemap_hunt: read-only (token forgery + bundle mining).
 	if scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled {
-		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow), ScaffoldAuthSessionTool(*w.webAttack, scanAllow))
+		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow), ScaffoldAuthSessionTool(*w.webAttack, scanAllow), ScaffoldAuthBypassTool(*w.webAttack, scanAllow))
 	}
 	// credential_attack / credential_extract: opt-in, operator-supplied candidate
 	// lists only. credential_extract itself never sends anything (it parses raw
@@ -747,7 +757,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// after the code-owned shellSpec tail (last before the intent block).
 	webOn := scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled
 	credOn := scanAllow != nil && w.credential != nil && w.credential.Enabled
-	sysBody := workerSystemWithWebAttack(w.proxyAddr, w.proxyCACert, w.workDir, runDir, webOn, webOn, credOn)
+	sysBody := workerSystemWithWebAttackBypass(w.proxyAddr, w.proxyCACert, w.workDir, runDir, webOn, webOn, credOn, webOn)
 	if !webOn {
 		searchOn := w.webSearch.Enabled
 		httpOn := scanAllow != nil && w.httpProbe != nil && w.httpProbe.Enabled
