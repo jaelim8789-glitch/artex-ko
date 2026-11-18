@@ -14,8 +14,8 @@ import (
 // value, it wins; when it leaves 0, the platform default applies instead of
 // "unlimited".
 const (
-	DefaultTaskTimeoutSeconds  = 7200 // 2h, matching upstream #132's request
-	DefaultNoResultSeconds     = 1800 // 30min without a new finding = stop
+	DefaultTaskTimeoutSeconds  = 1800 // 30min: 실측상 성과의 대부분이 앞 10분에 나온다
+	DefaultNoResultSeconds     = 600  // 10min 무성과 = 그 방향은 사실상 막힘
 	DefaultNoResultMinFindings = 1
 	taskBudgetOverrideSetting  = "task_budget_override_allow"
 	taskBudgetEnvPrefix        = "ARTEX_TASK_"

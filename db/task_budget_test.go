@@ -3,7 +3,7 @@ package db
 import "testing"
 
 func TestApplyBudgetDefaults(t *testing.T) {
-	SetGlobalTaskBudget(7200, 1800, 1, false)
+	SetGlobalTaskBudget(1800, 600, 1, false)
 	t.Cleanup(func() {
 		SetGlobalTaskBudget(DefaultTaskTimeoutSeconds, DefaultNoResultSeconds, DefaultNoResultMinFindings, false)
 	})
@@ -12,7 +12,7 @@ func TestApplyBudgetDefaults(t *testing.T) {
 	// task can be created with both clocks off.
 	o := TaskCreateOptions{}
 	applyBudgetDefaults(&o)
-	if o.TimeoutSeconds != 7200 || o.NoResultSeconds != 1800 || o.NoResultMinFindings != 1 {
+	if o.TimeoutSeconds != 1800 || o.NoResultSeconds != 600 || o.NoResultMinFindings != 1 {
 		t.Fatalf("defaults not applied: %+v", o)
 	}
 	// Explicit caller values win.
