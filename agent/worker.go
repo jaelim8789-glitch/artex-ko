@@ -91,6 +91,11 @@ type Worker struct {
 	// portScan / httpProbe are the optional recon bridges (nil/disabled = no tool).
 	portScan  *PortScanOpts
 	httpProbe *HTTPProbeOpts
+	// webAttack / credential are the web attack-surface tools: jwt_attack and
+	// sourcemap_hunt ride webAttack; credential_attack needs its own switch
+	// because it is the only one that can lock real accounts.
+	webAttack  *WebAttackOpts
+	credential *CredentialOpts
 	// detection / detectionResolve are the detection_check tool and its traffic
 	// source (nil = the tool is not offered).
 	detection        *DetectionCheckOpts
@@ -220,6 +225,12 @@ func (w *Worker) SetPortScan(o *PortScanOpts) { w.portScan = o }
 
 // SetHTTPProbe wires the http_probe bridge (nil = tool unavailable).
 func (w *Worker) SetHTTPProbe(o *HTTPProbeOpts) { w.httpProbe = o }
+
+// SetWebAttack wires jwt_attack/sourcemap_hunt (nil = tools unavailable).
+func (w *Worker) SetWebAttack(o *WebAttackOpts) { w.webAttack = o }
+
+// SetCredentialAttack wires credential_attack (nil = tool unavailable).
+func (w *Worker) SetCredentialAttack(o *CredentialOpts) { w.credential = o }
 
 // SetDetectionCheck wires the detection_check tool (nil = tool unavailable):
 // the task's recorded traffic is evaluated against the local detections corpus.
@@ -353,12 +364,63 @@ func shellSpec() string {
 	return "\n\n**Shell 环境规约**：本环境是 Windows。Bash 工具实际由 PowerShell/cmd 执行，POSIX 专用语法会直接失败。请用 `Select-Object -First`（代替 head）、`Select-String`（代替 grep -r）、`Get-Content`、`cd C:\\path`（不要用 `cd /d`）等 PowerShell 写法；复杂逻辑请写成 Python 脚本文件再执行。"
 }
 
+// webAttackBlock is 段 [B] for the web attack-surface tools: code-injected only
+// when those tools are actually registered, so the prompt never names a tool the
+// model cannot call. It spells out the procedure (not "find bugs") because that
+// is the difference measured between "0 findings" and a real engagement.
+func webAttackBlock(jwt, sourcemap, credential bool) string {
+	var b strings.Builder
+	if jwt || sourcemap || credential {
+		b.WriteString("\n\n**웹 공격면 도구**：")
+	}
+	if jwt {
+		b.WriteString("\n- jwt_attack：JWT 를 변조해(alg:none / kid / 서명 변조 / 키 추측 재서명) probe_url 로 실제 수락되는지 확인합니다. 토큰을 잡았으면 **반드시** 정상 토큰 baseline 과 응답을 비교해야 유효한 결론입니다(same_as_baseline).")
+	}
+	if sourcemap {
+		b.WriteString("\n- sourcemap_hunt：SPA 프론트 번들이 HTML 에 없을 때 사용합니다. 번들에서 API 경로·env 키·시크릿 후보를 뽑고 *.map 원본 소스까지 수집합니다. 추출된 경로/시크릿은 **후보**일 뿐이며, 실제 응답으로 검증하기 전에는 finding 이 아닙니다.")
+	}
+	if credential {
+		b.WriteString("\n- credential_attack：저속 자격증명 스프레이. 후보 목록은 운영자가 등록한 것만 쓰이며 **네가 목록을 지정할 수 없습니다**. 짧은 목록 × 3초 이상 간격 × 호출당 상한이 강제됩니다. 대상이 잠금 정책을 걸면 즉시 중단하고 429/403 을 사실로 기록하십시오.")
+	}
+	return b.String()
+}
+
+// redTeamMandate is 段 [B]: the procedure-first rules that turned "정찰하고 확인하라"
+// into actual findings. It is code-owned (not DB-editable) so an edited body can
+// never drop the fallback ladder that stops the model from quitting on the first 404.
+const redTeamMandate = `
+
+**레드팀 절차(대상 공격 시 준수)**：
+1. **입력 지점 전수 식별 먼저**: GET 쿼리·POST 폼·JSON 바디·헤더(User-Agent/Referer/X-Forwarded-*·쿠키)·경로 파라미터. URL 의 숫자/UUID/해시는 전부 IDOR 후보로 목록화.
+2. **각 지점마다 OWASP 점검**: SQLi(' " ) ; -- /*), XSS(<script>, onerror=, javascript:), 명령 주입(; | & $()), LFI(../../, %2e%2e/), SSRF(127.0.0.1, 169.254.169.254), IDOR(인접 ID), 인증(JWT·세션·쿠키).
+3. **막히면 포기 금지 — 아래 5단계를 순서대로 재시도**：
+   a) 메서드(GET/POST/PUT/PATCH/DELETE/OPTIONS)
+   b) Content-Type(json/form/xml/multipart)
+   c) 인코딩(URL 1~3회·유니코드·전각·더블 인코딩)
+   d) 헤더 추가(X-Forwarded-For: 127.0.0.1, X-Original-URL, X-Rewrite-URL, X-HTTP-Method-Override)
+   e) 경로 변형(대소문자, 끝 슬래시, 세그먼트 삽입, 세미콜론)
+   404/403/405 하나로 "불가"라고 쓰지 말 것. 5단계를 실제로 시도한 뒤에만 부정 결론을 적는다.
+4. **증거 없으면 finding 아님**: 요청/응답 원문(또는 명령 출력)을 함께 남긴다. "가능성"은 record_fact(confidence=inferred).
+5. **SPA 면 소스부터**: HTML 만 보고 끝내지 말고 번들/sourcemap_hunt 로 API 경로를 확보한 뒤 그 경로를 공격면으로 쓴다.`
+
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
 	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() + langDirective(resolveOutputLang())
+}
+
+// workerSystemWithWebAttack appends the web attack-surface notes [B] and the
+// procedure mandate [B] ONLY when those tools are registered, then falls back to
+// workerSystem so the shared tails keep their order.
+func workerSystemWithWebAttack(proxyAddr, caCert, dataDir, runDir string, jwt, sourcemap, credential bool) string {
+	if !jwt && !sourcemap && !credential {
+		return workerSystem(proxyAddr, caCert, dataDir, runDir)
+	}
+	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
+	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
+		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate + langDirective(resolveOutputLang())
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -446,7 +508,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// rebuilt per call from the task's assets plus the intent text, so the model
 	// can never point it at a host outside the engagement.
 	var scanAllow func() []string
-	if (w.nuclei != nil && w.nuclei.Enabled) || (w.portScan != nil && w.portScan.Enabled) || (w.httpProbe != nil && w.httpProbe.Enabled) {
+	if (w.nuclei != nil && w.nuclei.Enabled) || (w.portScan != nil && w.portScan.Enabled) || (w.httpProbe != nil && w.httpProbe.Enabled) ||
+		(w.webAttack != nil && w.webAttack.Enabled) || (w.credential != nil && w.credential.Enabled) {
 		if as != nil {
 			var intentSummary string
 			var p struct {
@@ -477,6 +540,18 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if scanAllow != nil && w.httpProbe != nil && w.httpProbe.Enabled {
 		base = append(base, ScaffoldHTTPProbeTool(*w.httpProbe, scanAllow))
 	}
+	// jwt_attack / sourcemap_hunt: read-only (token forgery + bundle mining).
+	if scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled {
+		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow))
+	}
+	// credential_attack: opt-in, operator-supplied candidate lists only.
+	if scanAllow != nil && w.credential != nil && w.credential.Enabled {
+		wa := WebAttackOpts{}
+		if w.webAttack != nil {
+			wa = *w.webAttack
+		}
+		base = append(base, ScaffoldCredentialTool(wa, *w.credential, scanAllow))
+	}
 	// detection_check: read-only, local matching against detections/. It needs no
 	// allow-list — it never sends anything, only replays recorded exchanges.
 	if w.detection != nil && w.detection.Enabled {
@@ -501,7 +576,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	// Only name the web attack tools in the prompt when they are actually offered.
+	webOn := scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled
+	credOn := scanAllow != nil && w.credential != nil && w.credential.Enabled
+	sysBody := workerSystemWithWebAttack(w.proxyAddr, w.proxyCACert, w.workDir, runDir, webOn, webOn, credOn)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}

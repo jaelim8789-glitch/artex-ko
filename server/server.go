@@ -323,7 +323,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		config.CurrentLanguage = resolveLang
 		notify.Lang = resolveLang                       // 푸시·이메일의 심각도·상태 라벨도 같은 언어를 따른다
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
-	s.installProxyAllowList() // 범위 검사가 통과시킬 프록시 relay 목록(설정 변경 시 재설치)
+		s.installProxyAllowList()                       // 범위 검사가 통과시킬 프록시 relay 목록(설정 변경 시 재설치)
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
@@ -3481,14 +3481,23 @@ func (s *Server) settingsPayload() map[string]any {
 		"recon_dirbust_enabled":    s.m.pg.GetBool(settingReconDirbustEnabled, false),
 		"recon_dirbust_max":        s.reconDirbustMaxRequests(),
 		// nuclei 브리지 설정(설정 페이지 카드가 읽는다).
-		"nuclei_enabled":         s.m.pg.GetBool(settingNucleiEnabled, false),
-		"nuclei_binary":          nucleiSetting(s.m.pg, settingNucleiBinary),
-		"nuclei_templates":       nucleiSetting(s.m.pg, settingNucleiTemplates),
-		"nuclei_timeout_seconds": atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
-		"nuclei_rate_limit":      atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
-		"nuclei_severity":        nucleiSetting(s.m.pg, settingNucleiSeverity),
-		"nuclei_max_targets":     atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
-		"nuclei_resolved_binary": nucleiProbe(s.m.pg, settingNucleiBinary),
+		"nuclei_enabled":                   s.m.pg.GetBool(settingNucleiEnabled, false),
+		"nuclei_binary":                    nucleiSetting(s.m.pg, settingNucleiBinary),
+		"nuclei_templates":                 nucleiSetting(s.m.pg, settingNucleiTemplates),
+		"nuclei_timeout_seconds":           atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
+		"nuclei_rate_limit":                atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
+		"nuclei_severity":                  nucleiSetting(s.m.pg, settingNucleiSeverity),
+		"nuclei_max_targets":               atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
+		"nuclei_resolved_binary":           nucleiProbe(s.m.pg, settingNucleiBinary),
+		"web_attack_enabled":               s.m.pg.GetBool(settingWebAttackEnabled, true),
+		"web_attack_timeout_seconds":       atoiOr(nucleiSetting(s.m.pg, settingWebAttackTimeout), defaultWebAttackTimeoutSec),
+		"web_attack_insecure":              s.m.pg.GetBool(settingWebAttackInsecure, false),
+		"credential_attack_enabled":        s.m.pg.GetBool(settingCredentialEnabled, false),
+		"credential_attack_usernames":      nucleiSetting(s.m.pg, settingCredentialUsernames),
+		"credential_attack_passwords_set":  nucleiSetting(s.m.pg, settingCredentialPasswords) != "",
+		"credential_attack_delay_ms":       atoiOr(nucleiSetting(s.m.pg, settingCredentialDelayMS), defaultCredentialDelaySeconds*1000),
+		"credential_attack_max_attempts":   atoiOr(nucleiSetting(s.m.pg, settingCredentialMaxAttempts), defaultCredentialMaxAttempts),
+		"credential_attack_success_status": atoiOr(nucleiSetting(s.m.pg, settingCredentialSuccessCode), 200),
 	}
 }
 
@@ -3596,6 +3605,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ReconSubdomainWords  *string `json:"recon_subdomain_wordlist"`
 		ReconDirbust         *bool   `json:"recon_dirbust_enabled"`
 		ReconDirbustMax      *int    `json:"recon_dirbust_max"`
+		// 웹 공격면 도구: jwt_attack/sourcemap_hunt 는 기본 켜짐(읽기 전용),
+		// credential_attack 은 후보 목록이 서버에 있을 때만 켜진다(잠금 위험).
+		WebAttackEnabled        *bool   `json:"web_attack_enabled"`
+		WebAttackTimeout        *int    `json:"web_attack_timeout_seconds"`
+		WebAttackInsecure       *bool   `json:"web_attack_insecure"`
+		CredentialEnabled       *bool   `json:"credential_attack_enabled"`
+		CredentialUsernames     *string `json:"credential_attack_usernames"`
+		CredentialPasswords     *string `json:"credential_attack_passwords"`
+		CredentialDelayMS       *int    `json:"credential_attack_delay_ms"`
+		CredentialMaxAttempts   *int    `json:"credential_attack_max_attempts"`
+		CredentialSuccessStatus *int    `json:"credential_attack_success_status"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -3690,6 +3710,72 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ReconDirbustMax != nil {
 		// 0 이하면 기본값(200)으로 되돌린다(상한 200 은 저장 시점에 정규화).
 		if err := s.m.pg.SetSetting(settingReconDirbustMax, strconv.Itoa(reconDirbustLimit(*req.ReconDirbustMax))); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.WebAttackEnabled != nil {
+		if err := s.m.pg.SetBool(settingWebAttackEnabled, *req.WebAttackEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.WebAttackTimeout != nil {
+		if *req.WebAttackTimeout <= 0 {
+			writeErr(w, 400, "web_attack_timeout_seconds must be > 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingWebAttackTimeout, strconv.Itoa(*req.WebAttackTimeout)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.WebAttackInsecure != nil {
+		if err := s.m.pg.SetBool(settingWebAttackInsecure, *req.WebAttackInsecure); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialEnabled != nil {
+		if err := s.m.pg.SetBool(settingCredentialEnabled, *req.CredentialEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialUsernames != nil {
+		if err := s.m.pg.SetSetting(settingCredentialUsernames, strings.TrimSpace(*req.CredentialUsernames)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialPasswords != nil {
+		if err := s.m.pg.SetSetting(settingCredentialPasswords, strings.TrimSpace(*req.CredentialPasswords)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialDelayMS != nil {
+		if *req.CredentialDelayMS < 1000 {
+			writeErr(w, 400, "credential_attack_delay_ms must be >= 1000")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingCredentialDelayMS, strconv.Itoa(*req.CredentialDelayMS)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialMaxAttempts != nil {
+		if *req.CredentialMaxAttempts <= 0 {
+			writeErr(w, 400, "credential_attack_max_attempts must be > 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingCredentialMaxAttempts, strconv.Itoa(*req.CredentialMaxAttempts)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialSuccessStatus != nil {
+		if err := s.m.pg.SetSetting(settingCredentialSuccessCode, strconv.Itoa(*req.CredentialSuccessStatus)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

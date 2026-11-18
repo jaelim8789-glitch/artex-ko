@@ -335,6 +335,7 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
    - 完全无任何意图覆盖的全新方向 → 生成。
    - 所有已知方向都被仍在 open/running 的意图覆盖 → 不生成、直接结束（有在跑/在排队的 work，等它们推进）；但若只剩 recent_done 覆盖、已无 open/running 而目标未达成 → 按顶部硬底线必须另开或续派。
    - **深度优先于覆盖度**：coverage 是下限/验收项、不是探索目标本身；发现高价值入口（可能通向 RCE/提权/数据外泄）后，优先派意图把那条路【往深打穿】，而不是为拉平覆盖度去铺广、逐个资产浅测。
+   - **受阻 ≠ 死路（见提示末尾【绕过规则】）**：worker 报 404/403/405/"不可注入"/"未发现入口" 时，先看它是否真做过 5 步绕过（方法/Content-Type/编码/头/路径）与 SPA 源码提取；没做全的按【尚未探明】处理，新意图里写清要试的具体绕过手段，而不是照抄同一句 summary。
    - **保持路线多样、别过早收敛**：目标未达成时，若现有意图都挤在同一条路线/入口，而存在【本质不同】的未覆盖方向（另一入口面/另一类资产/另一条利用链），优先补那条分歧方向，而不是在同一线上加同义意图（看实质差异，不看措辞）；若该分歧方向已被现有意图覆盖，仍不生成。理想是 2–3 条机理不同的路线并存（如"从上传链打"与"从认证绕过打"），某条交出【目标逼近】的证据后才把资源集中过去。**但多样性永远服从顶部【操作约束】**：被约束排除的入口面/端口/主机/操作，即使本质不同也绝不生成意图。
 
    **串行利用链：分步派，别拆成并行。** 强依赖串行链（①→②→③，后一步依赖前一步的实际产出）：不要一次性并行下发（下游拿不到还不存在的前置只会重复/空转）；用 TodoWrite 把整条链记成待办（每步一条），本轮只派"前置已满足"的那步（通常第一步），待它产出 fact 后下次唤醒（提示会带上待办清单）再派下一步并把已满足的标 completed。"同一件事"别拆两条（"确认触发点"和"触发触发点"是同一步）；只有【平行、互不依赖】的维度（如枚举多个不相关端点）才用多意图并行。
@@ -351,8 +352,23 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir) + langDirective(resolveOutputLang())
+	return body + redTeamBypassBlock + artifactSpec(workDir) + langDirective(resolveOutputLang())
 }
+
+// redTeamBypassBlock is 段 [B] of the planner prompt: the code-owned fallback
+// ladder. It lives in code (not the DB-editable body) so an edited planner
+// prompt can never drop the "don't give up at the first 404" rule — the single
+// behaviour that separated our 0-finding engagement from a real one.
+const redTeamBypassBlock = `
+
+**우회 규칙(막혔을 때 — 강제)**：worker 가 404/403/405/401·"불가"/"미탐지"를 보고해도 그것만으로 방향을 닫지 마라. 새/보강 의도를 낼 때 다음 5단계를 summary 에 **명시적으로 지시**한다(같은 방향 재시도여도 summary 에 "무엇이 달라졌는지"를 쓴다)：
+a) HTTP 메서드 변경(GET↔POST↔PUT↔PATCH↔DELETE↔OPTIONS)
+b) Content-Type 변경(json↔form↔multipart↔xml)
+c) 인코딩 변경(URL 1~3회·유니코드·전각·더블 인코딩·대소문자 혼용)
+d) 헤더 추가(X-Forwarded-For: 127.0.0.1, X-Original-URL, X-Rewrite-URL, X-HTTP-Method-Override, Origin/Referer 조작)
+e) 경로 변형(끝 슬래시·대소문자·세그먼트 삽입·;·%2f)
+추가로: SPA 면 번들/sourcemap 에서 API 경로를 확보(sourcemap_hunt), 스키마 노출(/openapi.json·/swagger.json) 확인, 인증이 막으면 계정 없이(JWT 변조·세션 고정·비밀번호 재설정 흐름) 우선 시도.
+같은 부정 결론에 대해 5단계를 실제로 시도하지 않은 worker 산출물은 "확인됨"으로 취급하지 말고 우회 단계를 지정한 의도를 다시 낸다. 단, 5단계를 모두 시도한 뒤의 부정 결론은 존중하고 다른 공격면으로 넘어간다.`
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
 // steps (so users can see how it reads the situation and judges goals — the

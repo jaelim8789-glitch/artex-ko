@@ -574,6 +574,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetNuclei(s.nucleiOpts())                                       // nuclei_scan 外部扫描器桥(默认关;启用时目标限本任务资产)
 	wk.SetPortScan(s.portScanOpts())                                   // port_scan (기본 비활성, 동일 범위 검사)
 	wk.SetHTTPProbe(s.httpProbeOpts())                                 // http_probe (기본 비활성, 동일 범위 검사)
+	wk.SetWebAttack(s.webAttackOpts())                                 // jwt_attack / sourcemap_hunt (읽기 전용, 동일 범위 검사)
+	wk.SetCredentialAttack(s.credentialOpts())                         // credential_attack (기본 비활성, 운영자 후보 목록만)
 	wk.SetDetectionCheck(s.detectionCheckOpts(), s.detectionExchanges) // detection_check (기본 켜짐, 읽기 전용 로컬 매칭)
 	// Bash 범위 강제(기본 켜짐): 작업 자산 밖 호스트를 향한 Bash 명령은 실행 전 차단.
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
@@ -590,7 +592,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetSteerWork(s.engine.SteerWork)
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	pl.SetWebSearch(s.webSearchFor("planner"))
-	s.plannerSafetyHooks(pl)               // 전역 정지 스위치: halt 중 planner 의 Bash/WebFetch 차단
+	s.plannerSafetyHooks(pl)                          // 전역 정지 스위치: halt 중 planner 의 Bash/WebFetch 차단
 	pl.SetConstraintInject(s.constraintInjectPlanner) // 操作约束注入 planner(可配置,默认开)
 	// cold-digest §7: 冷节点后台压缩。引擎经权威解析器实际驱动的就是这套 per-task planner
 	// (agentsForTask),Compactor 必须接在这里。走任务路由的 planner provider(§4:与 agent
