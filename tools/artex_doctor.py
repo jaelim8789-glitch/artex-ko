@@ -15,6 +15,8 @@
 """
 
 import argparse
+import os
+import re
 import subprocess
 import sys
 
@@ -130,6 +132,27 @@ def main() -> int:
         print("  [ok] " + x)
     for x in problems:
         print("  [!!] " + x)
+
+    # 5) TODO 원장 현황 (놓침 방지) — docs/TODO-LEDGER.md 를 실제로 파싱한다
+    ledger = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "docs",
+        "TODO-LEDGER.md",
+    )
+    if os.path.isfile(ledger):
+        with open(ledger, encoding="utf-8") as f:
+            text = f.read()
+        todo = len(re.findall(r"^### .+— ⬜", text, re.M))
+        doing = len(re.findall(r"^### .+— 🔄", text, re.M))
+        done = len(re.findall(r"^### .+— ✅", text, re.M))
+        print(f"  [todo] 원장: ✅{done} 🔄{doing} ⬜{todo} — 남은 {doing + todo}개")
+        if todo + doing == 0 and done == 0:
+            problems.append(
+                "TODO 원장(docs/TODO-LEDGER.md)을 읽었지만 항목이 0개입니다 — 형식이 바뀌었는지 확인하세요"
+            )
+    else:
+        problems.append("docs/TODO-LEDGER.md 없음 — 작업 목록이 사라졌습니다")
+
     if not problems:
         print("=> 정상")
         return 0
