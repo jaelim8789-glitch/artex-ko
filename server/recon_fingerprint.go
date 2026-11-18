@@ -22,9 +22,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/httpidentity"
 )
-
-const reconFingerprintUserAgent = "artex-recon/1.0 (+passive-recon)"
 
 // reconFPPolicy 는 범위 판정에 쓸 규칙 묶음이다(collectRecon 과 동일: 전역 block ∪ 작업
 // block, 작업 allow). 규칙이 하나도 없으면 사전 판정을 생략해 비용을 줄인다.
@@ -198,7 +197,7 @@ func isWebReconAsset(a *db.Asset) bool {
 
 // probeReconSite 는 URL 하나를 GET 1회 관찰한다. 응답은 최대 256KiB 만 읽어 제목/기술
 // 힌트를 뽑은 뒤 버린다(내용 저장 없음).
-func probeReconSite(ctx context.Context, c *http.Client, site reconFPSite) reconFPResult {
+func probeReconSite(ctx context.Context, c *http.Client, site reconFPSite, ua string) reconFPResult {
 	res := reconFPResult{url: site.url}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, site.url, nil)
@@ -206,7 +205,7 @@ func probeReconSite(ctx context.Context, c *http.Client, site reconFPSite) recon
 		res.err = shortReconErr(err)
 		return res
 	}
-	req.Header.Set("User-Agent", reconFingerprintUserAgent)
+	req.Header.Set("User-Agent", ua)
 	resp, err := c.Do(req)
 	if err != nil {
 		res.err = shortReconErr(err)
@@ -305,7 +304,7 @@ func fingerprintTech(h http.Header, body []byte, cookieNames []string) []string 
 
 // checkReconExposedPaths 는 GET 만으로 노출 경로의 상태코드/길이를 본다. 200 이면 노출 후보로
 // 줄을 남긴다(finding 아님). 그 밖의 상태는 노이즈라 3xx/204 만 한 줄로 남긴다.
-func checkReconExposedPaths(ctx context.Context, c *http.Client, base string, halt *reconHaltChecker) (lines []string, hits int) {
+func checkReconExposedPaths(ctx context.Context, c *http.Client, base string, halt *reconHaltChecker, ua string) (lines []string, hits int) {
 	for i, p := range reconExposedPaths {
 		if halt != nil && halt.check() {
 			lines = append(lines, fmt.Sprintf("- 전역 정지 스위치로 중단됨 (노출 경로 확인, 남은 %d개 생략)", len(reconExposedPaths)-i))
@@ -321,7 +320,7 @@ func checkReconExposedPaths(ctx context.Context, c *http.Client, base string, ha
 			cancel()
 			continue
 		}
-		req.Header.Set("User-Agent", reconFingerprintUserAgent)
+		req.Header.Set("User-Agent", ua)
 		resp, err := c.Do(req)
 		if err != nil {
 			cancel()
@@ -360,6 +359,7 @@ func runReconFingerprint(ctx context.Context, c *http.Client, sites []reconFPSit
 		sections []string
 		wg       sync.WaitGroup
 	)
+	ua := httpidentity.UserAgent()
 	// 제출 goroutine 은 요청 사이 최소 지연을 지키고, 워커 4개가 소비하므로 동시 요청은 4개 이하다.
 	go func() {
 		defer close(jobs)
@@ -395,7 +395,7 @@ func runReconFingerprint(ctx context.Context, c *http.Client, sites []reconFPSit
 					if halt != nil && halt.check() {
 						continue
 					}
-					res := probeReconSite(ctx, c, j.site)
+					res := probeReconSite(ctx, c, j.site, ua)
 					mu.Lock()
 					sections = append(sections, formatReconProbe(res))
 					probed++
@@ -414,7 +414,7 @@ func runReconFingerprint(ctx context.Context, c *http.Client, sites []reconFPSit
 						mu.Unlock()
 						continue
 					}
-					lines, hits := checkReconExposedPaths(ctx, c, base, halt)
+					lines, hits := checkReconExposedPaths(ctx, c, base, halt, ua)
 					mu.Lock()
 					if len(lines) > 0 {
 						sections = append(sections, fmt.Sprintf("%s 노출 경로 확인:\n%s", j.site.host, strings.Join(lines, "\n")))

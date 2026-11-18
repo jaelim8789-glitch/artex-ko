@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/httpidentity"
 )
 
 // newReconFPTestServer 는 title/헤더/정적 리소스/노출 경로를 흉내내는 가짜 서버다.
@@ -20,7 +21,7 @@ func newReconFPTestServer(t *testing.T) (*httptest.Server, *int) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		if r.UserAgent() != reconFingerprintUserAgent {
+		if ua := r.UserAgent(); ua == "" || strings.Contains(strings.ToLower(ua), "artex") {
 			t.Errorf("unexpected UA %q", r.UserAgent())
 		}
 		if r.URL.Path != "/" {
@@ -63,7 +64,7 @@ func TestFingerprintTitleAndTech(t *testing.T) {
 		t.Fatal(err)
 	}
 	site := reconFPSite{assetID: 1, url: srv.URL, host: u.Hostname()}
-	res := probeReconSite(context.Background(), buildReconFPClient(), site)
+	res := probeReconSite(context.Background(), buildReconFPClient(), site, httpidentity.UserAgent())
 	if res.err != "" {
 		t.Fatalf("probe error: %s", res.err)
 	}
@@ -98,7 +99,7 @@ func TestFingerprintTitleAndTech(t *testing.T) {
 
 func TestReconExposedPathsOnlyNeedGET(t *testing.T) {
 	srv, _ := newReconFPTestServer(t)
-	lines, hits := checkReconExposedPaths(context.Background(), buildReconFPClient(), srv.URL, nil)
+	lines, hits := checkReconExposedPaths(context.Background(), buildReconFPClient(), srv.URL, nil, httpidentity.UserAgent())
 	if hits != 2 {
 		t.Fatalf("exposed hits=%d want 2 (/robots.txt, /.env): %v", hits, lines)
 	}

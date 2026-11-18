@@ -280,7 +280,12 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if c.RatePerSecond > 0 || c.RatePerMinute > 0 {
 		lc.RateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
 	}
-	return llm.NewProvider(lc)
+	prov, err := llm.NewProvider(lc)
+	if err != nil {
+		return nil, err
+	}
+	// 오래된 도구 결과를 요청 시점에만 절단(세션 히스토리/DB 는 그대로). see history_trim.go
+	return trimmingProvider{inner: prov}, nil
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

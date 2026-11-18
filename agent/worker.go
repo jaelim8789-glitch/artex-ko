@@ -403,12 +403,33 @@ const redTeamMandate = `
 4. **증거 없으면 finding 아님**: 요청/응답 원문(또는 명령 출력)을 함께 남긴다. "가능성"은 record_fact(confidence=inferred).
 5. **SPA 면 소스부터**: HTML 만 보고 끝내지 말고 번들/sourcemap_hunt 로 API 경로를 확보한 뒤 그 경로를 공격면으로 쓴다.`
 
+// workerOpsec is the anti-detection block distilled from upstream 2290acf
+// (opsecPromptBlock): only the traffic-evasion rules our shell_rules.go and
+// detection_check guidance do not already carry. Plain curl, inline python and
+// re-requesting a visited URL are already forbidden there, so they are dropped.
+// Code-owned, so a DB-edited body cannot remove it. Gated on recording because
+// traffic_get only exists while capture is on; naming it otherwise would point
+// at a tool the model cannot call. Budget: 3 lines, under 400 chars
+// (pinned by TestWorkerOpsecBlock).
+func workerOpsec(recording bool) string {
+	if !recording {
+		return ""
+	}
+	return workerOpsecBlock
+}
+
+const workerOpsecBlock = "\n\n**차단 회피**: " +
+	"\n- 명령행 요청에 브라우저 헤더(`-A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/...` `chrome/120.0.0.0 Safari/537.36'`) — 기본 UA(Go-http-client/python-requests)는 WAF 서명입니다." +
+	"\n- 같은 payload·경로 반복 금지: 변형마다 값만 바꿔 1회씩, 판정은 traffic_get; 403/429/캡차 2연속이면 방향 중단." +
+	"\n- 내장 도구(http_probe·webattack·정찰)는 요청마다 실제 브라우저 UA 풀에서 하나를 골라 씁니다. `ARTEX_HTTP_USER_AGENT` 로 고정할 수 있습니다."
+
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() + langDirective(resolveOutputLang())
+	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
+		workerOpsec(caCert != "") + langDirective(resolveOutputLang())
 }
 
 // workerSystemWithWebAttack appends the web attack-surface notes [B] and the
@@ -420,7 +441,7 @@ func workerSystemWithWebAttack(proxyAddr, caCert, dataDir, runDir string, jwt, s
 	}
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
-		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate + langDirective(resolveOutputLang())
+		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate + workerOpsec(caCert != "") + langDirective(resolveOutputLang())
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:

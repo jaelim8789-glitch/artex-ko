@@ -48,7 +48,6 @@ const (
 	reconFingerprintPerRequest     = 5 // 요청 1건 타임아웃(초)
 	reconFingerprintMinGap         = 100 * time.Millisecond
 	reconFingerprintBodyCap        = 256 << 10
-	reconFingerprintUAPrefix       = "artex-recon/1.0"
 
 	reconFingerprintSummaryHeader = "지문 수집 결과"
 )

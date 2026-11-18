@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/httpidentity"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -191,7 +192,7 @@ func probeOne(ctx context.Context, c *http.Client, method, target, path string) 
 		pr.Error = err.Error()
 		return pr
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; artex-probe)")
+	httpidentity.Apply(req)
 	started := time.Now()
 	resp, err := c.Do(req)
 	pr.ElapsedMS = time.Since(started).Milliseconds()

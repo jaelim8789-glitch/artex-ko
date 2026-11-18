@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/httpidentity"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -68,9 +69,13 @@ func webAttackClient(o WebAttackOpts) *http.Client {
 	return c
 }
 
+// webAttackHeaders returns the request headers for one logical web-attack run.
+// The UA is drawn once per run so every request a single tool call makes to the
+// same target keeps one identity; per-request samples inside one conversation
+// would be a stronger tell than no randomisation at all.
 func webAttackHeaders() http.Header {
 	h := http.Header{}
-	h.Set("User-Agent", "Mozilla/5.0 (compatible; artex-webattack)")
+	h.Set("User-Agent", httpidentity.UserAgent())
 	return h
 }
 
@@ -220,7 +225,8 @@ func RunJWTAudit(ctx context.Context, o WebAttackOpts, target string, probeURL s
 
 	if probeURL != "" {
 		c := webAttackClient(o)
-		base := map[string]string{header: "Bearer " + token}
+		ua := httpidentity.UserAgent()
+		base := map[string]string{header: "Bearer " + token, "User-Agent": ua}
 		baseStatus, baseBody, err := fetchBytes(ctx, c, probeURL, base)
 		if err != nil {
 			out.Conclusion = "프로브 요청 실패: " + err.Error()
@@ -234,7 +240,7 @@ func RunJWTAudit(ctx context.Context, o WebAttackOpts, target string, probeURL s
 			if variants[i].Status != 0 {
 				continue
 			}
-			hd := map[string]string{header: "Bearer " + strings.ReplaceAll(variants[i].Token, "…", "")}
+			hd := map[string]string{header: "Bearer " + strings.ReplaceAll(variants[i].Token, "…", ""), "User-Agent": ua}
 			st, body, err := fetchBytes(ctx, c, probeURL, hd)
 			variants[i].Status = st
 			variants[i].Length = len(body)
@@ -336,6 +342,7 @@ func RunSourcemapHunt(ctx context.Context, o WebAttackOpts, target string, paths
 	}
 	c := webAttackClient(o)
 	out := sourcemapOutcome{Base: base}
+	ua := httpidentity.UserAgent()
 	seen := map[string]bool{}
 	apiSet := map[string]bool{}
 	secretSet := map[string]bool{}
@@ -363,7 +370,7 @@ func RunSourcemapHunt(ctx context.Context, o WebAttackOpts, target string, paths
 		if err != nil {
 			continue
 		}
-		st, body, err := fetchBytes(ctx, c, u, nil)
+		st, body, err := fetchBytes(ctx, c, u, map[string]string{"User-Agent": ua})
 		if err != nil {
 			out.Errors = append(out.Errors, u+": "+err.Error())
 			continue
@@ -386,7 +393,7 @@ func RunSourcemapHunt(ctx context.Context, o WebAttackOpts, target string, paths
 		if ctx.Err() != nil {
 			break
 		}
-		st, body, err := fetchBytes(ctx, c, b, nil)
+		st, body, err := fetchBytes(ctx, c, b, map[string]string{"User-Agent": ua})
 		if err != nil {
 			out.Errors = append(out.Errors, b+": "+err.Error())
 			continue
@@ -435,7 +442,7 @@ func RunSourcemapHunt(ctx context.Context, o WebAttackOpts, target string, paths
 			if ctx.Err() != nil {
 				break
 			}
-			mst, mbody, merr := fetchBytes(ctx, c, abs, nil)
+			mst, mbody, merr := fetchBytes(ctx, c, abs, map[string]string{"User-Agent": ua})
 			if merr != nil || mst >= 400 {
 				continue
 			}
@@ -462,7 +469,7 @@ func RunSourcemapHunt(ctx context.Context, o WebAttackOpts, target string, paths
 		if already {
 			continue
 		}
-		if mst, _, merr := fetchBytes(ctx, c, guess, nil); merr == nil && mst == http.StatusOK {
+		if mst, _, merr := fetchBytes(ctx, c, guess, map[string]string{"User-Agent": ua}); merr == nil && mst == http.StatusOK {
 			out.SourceMaps = append(out.SourceMaps, guess)
 		}
 	}
@@ -566,6 +573,7 @@ func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts,
 	}
 	c := webAttackClient(o)
 	out := credentialOutcome{URL: loginURL, Method: method, DelayMS: gap.Milliseconds()}
+	ua := httpidentity.UserAgent()
 	last := time.Time{}
 	for _, u := range users {
 		for _, p := range passes {
@@ -614,7 +622,7 @@ func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts,
 				return out, err
 			}
 			req.Header.Set("Content-Type", contentType)
-			req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; artex-credcheck)")
+			req.Header.Set("User-Agent", ua)
 			if sessionCookie != "" {
 				req.Header.Set("Cookie", sessionCookie)
 			}

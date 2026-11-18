@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/httpidentity"
 )
 
 const (
@@ -146,24 +147,24 @@ func buildReconDirbustClient() *http.Client {
 
 // checkReconDirbustPath 는 경로 하나를 HEAD 로 확인한다. HEAD 가 405/501(미지원)이면 GET 1회로
 // 한 번만 재시도한다(본문은 버린다). 테스트에서 직접 호출한다.
-func checkReconDirbustPath(ctx context.Context, c *http.Client, base, path string) (int, error) {
-	status, err := reconDirbustRequest(ctx, c, http.MethodHead, base+path)
+func checkReconDirbustPath(ctx context.Context, c *http.Client, base, path, ua string) (int, error) {
+	status, err := reconDirbustRequest(ctx, c, http.MethodHead, base+path, ua)
 	if err != nil {
 		return 0, err
 	}
 	if status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
-		return reconDirbustRequest(ctx, c, http.MethodGet, base+path)
+		return reconDirbustRequest(ctx, c, http.MethodGet, base+path, ua)
 	}
 	return status, nil
 }
 
 // reconDirbustRequest 는 메서드 하나로 URL 을 호출하고 상태코드만 돌려준다(본문 버림).
-func reconDirbustRequest(ctx context.Context, c *http.Client, method, rawURL string) (int, error) {
+func reconDirbustRequest(ctx context.Context, c *http.Client, method, rawURL, ua string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("User-Agent", reconFingerprintUserAgent)
+	req.Header.Set("User-Agent", ua)
 	resp, err := c.Do(req)
 	if err != nil {
 		return 0, err
@@ -185,6 +186,7 @@ func runReconDirbust(ctx context.Context, c *http.Client, site reconDirbustSite,
 		out []reconDirbustResult
 		wg  sync.WaitGroup
 	)
+	ua := httpidentity.UserAgent()
 	go func() {
 		defer close(jobs)
 		var last time.Time
@@ -216,7 +218,7 @@ func runReconDirbust(ctx context.Context, c *http.Client, site reconDirbustSite,
 					continue
 				}
 				reqCtx, cancel := context.WithTimeout(ctx, reconDirbustPerRequest)
-				status, err := checkReconDirbustPath(reqCtx, c, site.base, p)
+				status, err := checkReconDirbustPath(reqCtx, c, site.base, p, ua)
 				cancel()
 				if err != nil || !isReconDirbustHit(status) {
 					continue

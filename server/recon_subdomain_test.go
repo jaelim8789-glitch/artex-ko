@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/internal/httpidentity"
 )
 
 // ---- 서브도메인: 워드리스트 파싱 / 호스트 정규화 / 병합 (네트워크 없음) ----
@@ -126,7 +128,7 @@ func TestReconDirbustPathStatus(t *testing.T) {
 		{"/logs", http.StatusForbidden, true},
 		{"/missing", http.StatusNotFound, false},
 	} {
-		status, err := checkReconDirbustPath(context.Background(), buildReconDirbustClient(), srv.URL, tc.path)
+		status, err := checkReconDirbustPath(context.Background(), buildReconDirbustClient(), srv.URL, tc.path, httpidentity.UserAgent())
 		if err != nil {
 			t.Fatalf("%s: %v", tc.path, err)
 		}
