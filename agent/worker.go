@@ -378,6 +378,7 @@ func webAttackBlock(jwt, sourcemap, credential bool) string {
 	}
 	if sourcemap {
 		b.WriteString("\n- sourcemap_hunt：SPA 프론트 번들이 HTML 에 없을 때 사용합니다. 번들에서 API 경로·env 키·시크릿 후보를 뽑고 *.map 원본 소스까지 수집합니다. 추출된 경로/시크릿은 **후보**일 뿐이며, 실제 응답으로 검증하기 전에는 finding 이 아닙니다.")
+		b.WriteString("\n- auth_session：로그인 폼/API 를 찾으면 auth_session 으로 인증 후 영역을 확인하라(1회만 시도).")
 	}
 	if credential {
 		b.WriteString("\n- credential_attack：저속 자격증명 스프레이. 후보 목록은 운영자가 등록한 것만 쓰이며 **네가 목록을 지정할 수 없습니다**. 짧은 목록 × 3초 이상 간격 × 호출당 상한이 강제됩니다. 대상이 잠금 정책을 걸면 즉시 중단하고 429/403 을 사실로 기록하십시오.")
@@ -568,7 +569,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	// jwt_attack / sourcemap_hunt: read-only (token forgery + bundle mining).
 	if scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled {
-		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow))
+		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow), ScaffoldAuthSessionTool(*w.webAttack, scanAllow))
 	}
 	// credential_attack: opt-in, operator-supplied candidate lists only.
 	if scanAllow != nil && w.credential != nil && w.credential.Enabled {
