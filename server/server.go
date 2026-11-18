@@ -325,9 +325,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		s.installProxyAllowList()                       // 범위 검사가 통과시킬 프록시 relay 목록(설정 변경 시 재설치)
 		domainReg := buildDomainReg(m.Assets())
-		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
-		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
-		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+		wireTools(m.pg, domainReg)  // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
+		seedPrompts(m.pg)           // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
+		s.applyTaskBudgetDefaults() // 무제한 실행 방지 기본값(태스크 데드라인/무성과 중단)
+		s.seedOrchestrationTools()  // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -3506,6 +3507,11 @@ func (s *Server) settingsPayload() map[string]any {
 		"credential_attack_delay_ms":       atoiOr(nucleiSetting(s.m.pg, settingCredentialDelayMS), defaultCredentialDelaySeconds*1000),
 		"credential_attack_max_attempts":   atoiOr(nucleiSetting(s.m.pg, settingCredentialMaxAttempts), defaultCredentialMaxAttempts),
 		"credential_attack_success_status": atoiOr(nucleiSetting(s.m.pg, settingCredentialSuccessCode), 200),
+		// 태스크 기본 예산(무제한 실행 방지). 여기 값이 새 태스크의 기본이 된다.
+		"task_default_timeout_seconds":        atoiOr(nucleiSetting(s.m.pg, settingTaskTimeoutSeconds), db.DefaultTaskTimeoutSeconds),
+		"task_default_no_result_seconds":      atoiOr(nucleiSetting(s.m.pg, settingTaskNoResultSeconds), db.DefaultNoResultSeconds),
+		"task_default_no_result_min_findings": atoiOr(nucleiSetting(s.m.pg, settingTaskNoResultMinFinding), db.DefaultNoResultMinFindings),
+		"task_allow_unbounded":                s.m.pg.GetBool(settingTaskAllowUnbounded, false),
 	}
 }
 
@@ -3624,6 +3630,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialDelayMS       *int    `json:"credential_attack_delay_ms"`
 		CredentialMaxAttempts   *int    `json:"credential_attack_max_attempts"`
 		CredentialSuccessStatus *int    `json:"credential_attack_success_status"`
+		// 태스크 기본 예산: 새 태스크가 값을 안 주면 이 값이 적용된다(무제한 방지).
+		TaskDefaultTimeoutSeconds      *int  `json:"task_default_timeout_seconds"`
+		TaskDefaultNoResultSeconds     *int  `json:"task_default_no_result_seconds"`
+		TaskDefaultNoResultMinFindings *int  `json:"task_default_no_result_min_findings"`
+		TaskAllowUnbounded             *bool `json:"task_allow_unbounded"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -3721,6 +3732,46 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+	}
+	if req.TaskAllowUnbounded != nil {
+		if err := s.m.pg.SetBool(settingTaskAllowUnbounded, *req.TaskAllowUnbounded); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TaskDefaultTimeoutSeconds != nil {
+		if *req.TaskDefaultTimeoutSeconds < 0 {
+			writeErr(w, 400, "task_default_timeout_seconds must be >= 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTaskTimeoutSeconds, strconv.Itoa(*req.TaskDefaultTimeoutSeconds)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TaskDefaultNoResultSeconds != nil {
+		if *req.TaskDefaultNoResultSeconds < 0 {
+			writeErr(w, 400, "task_default_no_result_seconds must be >= 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTaskNoResultSeconds, strconv.Itoa(*req.TaskDefaultNoResultSeconds)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TaskDefaultNoResultMinFindings != nil {
+		if *req.TaskDefaultNoResultMinFindings < 1 {
+			writeErr(w, 400, "task_default_no_result_min_findings must be >= 1")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTaskNoResultMinFinding, strconv.Itoa(*req.TaskDefaultNoResultMinFindings)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TaskAllowUnbounded != nil || req.TaskDefaultTimeoutSeconds != nil ||
+		req.TaskDefaultNoResultSeconds != nil || req.TaskDefaultNoResultMinFindings != nil {
+		s.applyTaskBudgetDefaults()
 	}
 	if req.WebAttackEnabled != nil {
 		if err := s.m.pg.SetBool(settingWebAttackEnabled, *req.WebAttackEnabled); err != nil {

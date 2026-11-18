@@ -184,6 +184,11 @@ func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOpti
 	if err := noResult.Normalize(); err != nil {
 		return nil, err
 	}
+	applyBudgetDefaults(&opts)
+	noResult = NoResultOptions{Seconds: opts.NoResultSeconds, MinFindings: opts.NoResultMinFindings, MinSeverity: opts.NoResultMinSeverity}
+	if err := noResult.Normalize(); err != nil {
+		return nil, err
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err

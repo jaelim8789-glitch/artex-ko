@@ -1065,6 +1065,15 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	// 未暂停/未终止/未取消【且未进入收尾】时重试；否则让位给对应分支处理(收尾期不
 	// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
+	// 잔액/쿼터 소진은 재시도해도 절대 성공하지 않는다 — 계속 돌면 돈만 사라진다.
+	// 현재 처리 중인 work 를 멈추고 태스크를 종료 상태로 넘긴다(상류 미지원, 우리 패치).
+	if err != nil && db.LooksLikeQuotaExhausted(err.Error()) {
+		if stopped, serr := e.m.pg.StopTaskForQuotaExhausted(mustParseTaskID(t.ID), err.Error()); serr == nil && stopped {
+			log.Printf("[budget] task %s: 잔액 소진 감지 → 재시도 없이 중단", t.ID)
+			e.markSettling(t.ID)
+			return false
+		}
+	}
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
 		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
