@@ -17,6 +17,7 @@ const (
 	settingTaskNoResultSeconds    = "task_default_no_result_seconds"
 	settingTaskNoResultMinFinding = "task_default_no_result_min_findings"
 	settingTaskAllowUnbounded     = "task_allow_unbounded"
+	settingTaskMaxInputTokens     = "task_default_max_input_tokens"
 )
 
 // applyTaskBudgetDefaults loads the operator's budget defaults into the db
@@ -45,6 +46,13 @@ func (s *Server) applyTaskBudgetDefaults() {
 	}
 	allowZero := s.m.pg.GetBool(settingTaskAllowUnbounded, false)
 	db.SetGlobalTaskBudget(timeout, noResult, minFind, allowZero)
-	log.Printf("[budget] 태스크 기본 예산: timeout=%ds no_result=%ds min_findings=%d allow_unbounded=%v",
-		timeout, noResult, minFind, allowZero)
+	maxTokens := db.DefaultMaxInputTokens
+	if v, _, _ := s.m.pg.GetSetting(settingTaskMaxInputTokens); strings.TrimSpace(v) != "" {
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= 0 {
+			maxTokens = n
+		}
+	}
+	db.SetGlobalMaxInputTokens(maxTokens)
+	log.Printf("[budget] 태스크 기본 예산: timeout=%ds no_result=%ds min_findings=%d allow_unbounded=%v max_input_tokens=%d",
+		timeout, noResult, minFind, allowZero, maxTokens)
 }

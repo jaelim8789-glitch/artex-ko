@@ -1581,6 +1581,7 @@ type createTaskReq struct {
 	NoResultSeconds     int    `json:"no_result_seconds"`
 	NoResultMinFindings int    `json:"no_result_min_findings"`
 	NoResultMinSeverity string `json:"no_result_min_severity"`
+	MaxInputTokens      int64  `json:"max_input_tokens"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1641,6 +1642,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		NoResultSeconds:     req.NoResultSeconds,
 		NoResultMinFindings: req.NoResultMinFindings,
 		NoResultMinSeverity: req.NoResultMinSeverity,
+		MaxInputTokens:      req.MaxInputTokens,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -3522,7 +3524,15 @@ func (s *Server) settingsPayload() map[string]any {
 		"task_default_no_result_seconds":      atoiOr(nucleiSetting(s.m.pg, settingTaskNoResultSeconds), db.DefaultNoResultSeconds),
 		"task_default_no_result_min_findings": atoiOr(nucleiSetting(s.m.pg, settingTaskNoResultMinFinding), db.DefaultNoResultMinFindings),
 		"task_allow_unbounded":                s.m.pg.GetBool(settingTaskAllowUnbounded, false),
+		"task_default_max_input_tokens":       atoi64Or(nucleiSetting(s.m.pg, settingTaskMaxInputTokens), db.DefaultMaxInputTokens),
 	}
+}
+
+func atoi64Or(s string, def int64) int64 {
+	if n, err := strconv.ParseInt(trimSpace(s), 10, 64); err == nil && n >= 0 {
+		return n
+	}
+	return def
 }
 
 func nucleiSetting(pg *db.DB, key string) string {
@@ -3649,10 +3659,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialSuccessStatus *int    `json:"credential_attack_success_status"`
 		CredentialAcceptExtra   *bool   `json:"credential_attack_accept_extracted"`
 		// 태스크 기본 예산: 새 태스크가 값을 안 주면 이 값이 적용된다(무제한 방지).
-		TaskDefaultTimeoutSeconds      *int  `json:"task_default_timeout_seconds"`
-		TaskDefaultNoResultSeconds     *int  `json:"task_default_no_result_seconds"`
-		TaskDefaultNoResultMinFindings *int  `json:"task_default_no_result_min_findings"`
-		TaskAllowUnbounded             *bool `json:"task_allow_unbounded"`
+		TaskDefaultTimeoutSeconds      *int   `json:"task_default_timeout_seconds"`
+		TaskDefaultNoResultSeconds     *int   `json:"task_default_no_result_seconds"`
+		TaskDefaultNoResultMinFindings *int   `json:"task_default_no_result_min_findings"`
+		TaskAllowUnbounded             *bool  `json:"task_allow_unbounded"`
+		TaskDefaultMaxInputTokens      *int64 `json:"task_default_max_input_tokens"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -3815,8 +3826,19 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.TaskDefaultMaxInputTokens != nil {
+		if *req.TaskDefaultMaxInputTokens < 0 {
+			writeErr(w, 400, "task_default_max_input_tokens must be >= 0")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTaskMaxInputTokens, strconv.FormatInt(*req.TaskDefaultMaxInputTokens, 10)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 	if req.TaskAllowUnbounded != nil || req.TaskDefaultTimeoutSeconds != nil ||
-		req.TaskDefaultNoResultSeconds != nil || req.TaskDefaultNoResultMinFindings != nil {
+		req.TaskDefaultNoResultSeconds != nil || req.TaskDefaultNoResultMinFindings != nil ||
+		req.TaskDefaultMaxInputTokens != nil {
 		s.applyTaskBudgetDefaults()
 	}
 	if req.WebAttackEnabled != nil {

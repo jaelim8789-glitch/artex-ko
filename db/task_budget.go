@@ -67,6 +67,7 @@ func applyBudgetDefaults(opts *TaskCreateOptions) {
 			opts.NoResultMinFindings = minFind
 		}
 	}
+	applyTokenBudgetDefaults(opts)
 }
 
 // quotaExhaustedMarkers are provider phrases that mean "the account cannot pay

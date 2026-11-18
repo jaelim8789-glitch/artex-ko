@@ -11,33 +11,35 @@
 
 | 카테고리 | 항목 수 | ✅ | 🔄 | ⬜ |
 |---|---|---|---|---|
-| A. 안전장치 | 3 | 0 | 0 | 3 |
+| A. 안전장치 | 3 | 2 | 0 | 1 |
 | B. 공격 성과 | 5 | 0 | 0 | 5 |
 | C. 관측성 | 2 | 0 | 0 | 2 |
-| **합계** | **10** | **0** | **0** | **10** |
+| **합계** | **10** | **2** | **0** | **8** |
 
 > 2026-11-18: 사고 수습(재발방지 3종)은 별도로 완료됨 — 아래 "완료 이력" 참조.
-> 위 표의 10개는 **아직 하나도 시작하지 않았다**.
+> A1(비용 상한)·A2(도구 사용률 분석) 완료. 나머지 8개는 미착수.
 
 ---
 
 ## A. 안전장치
 
-### A1. 비용 상한 자동 차단 — ⬜ 미착수
+### A1. 비용 상한 자동 차단 — ✅ 완료(2026-11-18)
 - 소요: 40분 / 위험: 낮음 / 의존: 없음
 - 완료 기준(DoD):
-  - [ ] `tasks.max_input_tokens` 컬럼 존재(`ADD COLUMN IF NOT EXISTS`)
-  - [ ] 토큰 초과 시 `stop_reason='token_budget'` 으로 태스크 정지
-  - [ ] 설정 `task_default_max_input_tokens` 로 기본값 조정 가능
-  - [ ] 단위 테스트 + 실DB 체크포인트 테스트 통과
+  - [x] `tasks.max_input_tokens` 컬럼 존재(`ADD COLUMN IF NOT EXISTS`) — schema.sql:566, 실DB 컬럼 확인
+  - [x] 토큰 초과 시 `stop_reason='token_budget'` 으로 태스크 정지 — `server/engine_token_budget.go`, 실DB 테스트에서 1100>1000 중단 로그 확인
+  - [x] 설정 `task_default_max_input_tokens` 로 기본값 조정 가능 — `/api/settings` GET/POST 노출
+  - [x] 단위 테스트 + 실DB 체크포인트 테스트 통과 — `TestApplyTokenBudgetDefaults`, `TestSetGlobalMaxInputTokensClampsNegative`, `TestTokenBudgetCheckpoint`, `TestTokenBudgetDisabledByZeroCap` 전부 PASS
+- 남은 한계: 엔진 컨테이너 미기동 상태라 **실 태스크로 60초 폴링 중단까지는 미검증**(감시 루프 자체는 no_result와 동일 코드 경로). 기본 상한 12,000,000 토큰
 
-### A2. 도구 사용률 자동 분석 — ⬜ 미착수
+### A2. 도구 사용률 자동 분석 — ✅ 완료(2026-11-18)
 - 소요: 30분 / 위험: 매우 낮음 / 의존: 없음
 - DoD:
-  - [ ] `python tools/artex_doctor.py --task <id>` 동작
-  - [ ] 출력: 도구별 호출, python 비율, finding 수, 토큰, 소요시간
-  - [ ] python 비율 > 70% 또는 공격도구 0회 → `[!!]`
-  - [ ] `--recent` 로 최근 5개 태스크 비교
+  - [x] `python tools/artex_doctor.py --task <id>` 동작 — #287 실측: 215회, python 26%, 공격 1회, 토큰 4,508,885, finding 5건(DB 대조 일치)
+  - [x] 출력: 도구별 호출, python 비율, finding 수, 토큰, 소요시간
+  - [x] python 비율 > 70% 또는 공격도구 0회 → `[!!]` — 단, python 비율 경고는 **실데이터 미검증**(최대 44%). 임시 주입으로 분기만 확인
+  - [x] `--recent` 로 최근 5개 태스크 비교 — 289/288/286/287/256 출력 확인
+- 남은 한계: python 비율의 분모가 "전체 호출"이라 Bash 내부 python 비율(287: 82%)과 다르게 26%로 나옴
 
 ### A3. 사람 승인 게이트 — ⬜ 미착수
 - 소요: 1시간 / 위험: 중 / 의존: 없음
@@ -122,6 +124,13 @@
 ---
 
 ## 완료 이력 (날짜별)
+
+### 2026-11-18 (원장 항목 트리거)
+| 항목 | 내용 |
+|---|---|
+| doctor `--item <ID>` | 원장 항목 본문(소요/위험/DoD)과 남은 개수를 함께 출력. `--item a1` 대소문자 무관, 없는 ID 는 사용 가능 목록 안내. 검증: A1/ a1 / Z9 / 기존 점검 4종 실행 확인 |
+| artex-ops 스킬 0단계 | "A1 비용 상한"처럼 항목 번호만 말해도 `--item` 으로 따라가도록 절차·트리거 추가 |
+| DoD 체크박스 | 손대지 않음 — A1 은 여전히 ⬜ (구현 자체는 별도 작업) |
 
 ### 2026-11-18 (사고 수습 + 재발방지)
 | 항목 | 커밋 |

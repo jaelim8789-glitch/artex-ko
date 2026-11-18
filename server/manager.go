@@ -61,6 +61,7 @@ type Task struct {
 	NoResultSeconds     int                    `json:"no_result_seconds"`
 	NoResultMinFindings int                    `json:"no_result_min_findings"`
 	NoResultMinSeverity string                 `json:"no_result_min_severity"`
+	MaxInputTokens      int64                  `json:"max_input_tokens"`
 	CoverageEnabled     bool                   `json:"coverage_enabled"` // 资产覆盖度功能开关(创建时定,默认开)
 	FirstRunAt          int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt          int64                  `json:"deadline_at,omitempty"`
@@ -873,6 +874,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
 		NoResultSeconds: pt.NoResultSeconds, NoResultMinFindings: pt.NoResultMinFindings,
 		NoResultMinSeverity: pt.NoResultMinSeverity,
+		MaxInputTokens:      pt.MaxInputTokens,
 		CoverageEnabled:     pt.CoverageEnabled,
 		FirstRunAt:          unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
 		Store: store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),

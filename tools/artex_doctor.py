@@ -10,6 +10,8 @@
 사용:
     python tools/artex_doctor.py            # 점검만
     python tools/artex_doctor.py --fix-default   # 기본 프로필이 0개면 38(deepseek-flash) 로 복구
+    python tools/artex_doctor.py --task 287      # 태스크 도구 사용률 분석
+    python tools/artex_doctor.py --recent        # 최근 완료 태스크 5개 비교
 
 종료 코드: 0 = 정상, 1 = 사람이 봐야 하는 문제.
 """
@@ -34,6 +36,20 @@ PG = [
     "-c",
 ]
 FLASH_ID = 38
+PYTHON_RATIO_WARN = 0.7
+RECENT_LIMIT = 5
+
+# agent/ 의 등록 도구 이름에서 가져온 목록. 이 도구들이 한 번도 안 불리면 정찰만 한 것이다.
+ATTACK_TOOLS = [
+    "http_probe",
+    "port_scan",
+    "nuclei_scan",
+    "jwt_attack",
+    "auth_session",
+    "sourcemap_hunt",
+    "credential_extract",
+    "deepseek_search",
+]
 
 
 def q(sql: str) -> str:
@@ -45,6 +61,187 @@ def q(sql: str) -> str:
     return (p.stdout or "").strip()
 
 
+def ledger_item(item_id: str) -> int:
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ledger = os.path.join(root, "docs", "TODO-LEDGER.md")
+    if not os.path.isfile(ledger):
+        print(f"  [!!] docs/TODO-LEDGER.md 없음 — {ledger}")
+        return 1
+    with open(ledger, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    want = item_id.strip().lower()
+    start = -1
+    for i, ln in enumerate(lines):
+        m = re.match(r"^### ([A-Za-z]\d+)\.", ln)
+        if m and m.group(1).lower() == want:
+            start = i
+            break
+    if start < 0:
+        ids = [
+            re.match(r"^### ([A-Za-z]\d+)\.", ln).group(1)
+            for ln in lines
+            if re.match(r"^### ([A-Za-z]\d+)\.", ln)
+        ]
+        print(f"  [!!] 원장에 '{item_id}' 항목이 없습니다. 사용 가능: {', '.join(ids)}")
+        return 1
+
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j].startswith("### ") or lines[j].startswith("## "):
+            end = j
+            break
+
+    todo = len(re.findall(r"^### .+— ⬜", "\n".join(lines), re.M))
+    doing = len(re.findall(r"^### .+— 🔄", "\n".join(lines), re.M))
+    done = len(re.findall(r"^### .+— ✅", "\n".join(lines), re.M))
+    print("=== ARTEX doctor ===")
+    print(f"  [todo] 원장: ✅{done} 🔄{doing} ⬜{todo} — 남은 {doing + todo}개")
+    print()
+    print("\n".join(lines[start:end]).rstrip())
+
+    m = re.search(r"— (⬜|🔄|✅|⏸|❌)", lines[start])
+    if m and m.group(1) in ("⬜", "🔄"):
+        print(
+            "\n  [다음] 상태를 🔄 로 올리고 DoD 를 위에서부터 실제로 실행한다. "
+            "체크박스를 검증 없이 [x] 로 바꾸지 말 것."
+        )
+    return 0
+
+
+def task_usage(task_id: str, quiet: bool = False) -> tuple[int, dict] | None:
+    head = q(
+        "SELECT t.status||'|'||COALESCE(t.completed_at::text,'')||'|'||"
+        "COALESCE(EXTRACT(EPOCH FROM (COALESCE(t.completed_at, now()) - t.created_at))::bigint::text,'0')||'|'||"
+        f"COALESCE((SELECT sum(input_tokens) FROM llm_usage WHERE task_id='{task_id}'),0)::text||'|'||"
+        f"(SELECT count(*) FROM findings WHERE task_id={task_id})::text||'|'||t.exploration_id::text "
+        f"FROM tasks t WHERE t.id={task_id}"
+    )
+    if head.startswith("__ERR__"):
+        if not quiet:
+            print(f"  [!!] DB 조회 실패: {head[7:]}")
+        return None
+    if not head:
+        if not quiet:
+            print(f"  [!!] 태스크 #{task_id} 가 없습니다")
+        return None
+    status, completed, secs, tokens, n_find, expl = head.split("|")
+
+    rows = q(
+        "SELECT tool, count(*) FROM activity "
+        f"WHERE kind='tool_use' AND exploration_id={expl} GROUP BY tool ORDER BY 2 DESC, 1"
+    )
+    if rows.startswith("__ERR__"):
+        if not quiet:
+            print(f"  [!!] activity 조회 실패: {rows[7:]}")
+        return None
+    calls: list[tuple[str, int]] = []
+    for ln in rows.splitlines():
+        if not ln.strip():
+            continue
+        name, cnt = ln.rsplit("|", 1)
+        if cnt.isdigit():
+            calls.append((name, int(cnt)))
+
+    py = q(
+        "SELECT count(*) FROM activity "
+        f"WHERE kind='tool_use' AND exploration_id={expl} AND summary ILIKE '%python%'"
+    )
+    atk = q(
+        "SELECT count(*) FROM activity "
+        f"WHERE kind='tool_use' AND exploration_id={expl} AND tool IN "
+        "('" + "','".join(ATTACK_TOOLS) + "')"
+    )
+    info = {
+        "id": task_id,
+        "status": status,
+        "completed": completed,
+        "secs": int(secs or 0),
+        "tokens": int(tokens or 0),
+        "findings": int(n_find),
+        "calls": calls,
+        "total": sum(c for _, c in calls),
+        "python": int(py) if py.isdigit() else 0,
+        "attack": int(atk) if atk.isdigit() else 0,
+        "exploration": expl,
+    }
+    info["ratio"] = info["python"] / info["total"] if info["total"] else 0.0
+    return 0, info
+
+
+def task_report(task_id: str) -> int:
+    got = task_usage(task_id)
+    if got is None:
+        return 1
+    info = got[1]
+    hh, mm = divmod(info["secs"] // 60, 60)
+    print("=== ARTEX doctor ===")
+    print(
+        f"  [task] #{info['id']} {info['status']} — 소요 {hh}h{mm:02d}m, "
+        f"입력 토큰 {info['tokens']:,}, finding {info['findings']}건"
+    )
+    print(f"  [tool] 총 호출 {info['total']}회")
+    for name, cnt in info["calls"]:
+        mark = " (공격)" if name in ATTACK_TOOLS else ""
+        print(f"         {name:<26} {cnt:>5}{mark}")
+    print(
+        f"  [rate] python {info['python']}/{info['total']} = {info['ratio'] * 100:.0f}%"
+    )
+    print(f"  [rate] 공격 도구 호출 {info['attack']}회")
+
+    problems: list[str] = []
+    if info["ratio"] > PYTHON_RATIO_WARN:
+        problems.append(
+            f"python 비율 {info['ratio'] * 100:.0f}% > {PYTHON_RATIO_WARN * 100:.0f}% "
+            "— 내장 도구 대신 손으로 스크립트를 쓰고 있습니다"
+        )
+    if info["attack"] == 0:
+        problems.append(
+            "공격 도구 호출 0회 — 정찰만 하고 실제 payload 를 보내지 않았습니다"
+        )
+    for x in problems:
+        print("  [!!] " + x)
+    return 1 if problems else 0
+
+
+def recent_report() -> int:
+    ids = q(
+        "SELECT id FROM tasks WHERE status IN ('done','failed','timeout') "
+        f"ORDER BY COALESCE(completed_at, updated_at) DESC, id DESC LIMIT {RECENT_LIMIT}"
+    )
+    if ids.startswith("__ERR__"):
+        print(f"  [!!] DB 조회 실패: {ids[7:]}")
+        return 1
+    if not ids.strip():
+        print("  [!!] 완료된 태스크가 없습니다")
+        return 1
+
+    print("=== ARTEX doctor ===")
+    print(
+        f"  {'id':>5} {'status':<8} {'호출':>4} {'python':>7} {'공격':>4} {'finding':>7} {'토큰':>10} {'소요':>7}  경고"
+    )
+    problems = 0
+    for tid in ids.split():
+        got = task_usage(tid, quiet=True)
+        if got is None:
+            print(f"  {tid:>5}  (조회 실패)")
+            continue
+        info = got[1]
+        hh, mm = divmod(info["secs"] // 60, 60)
+        warn = []
+        if info["ratio"] > PYTHON_RATIO_WARN:
+            warn.append("python과다")
+        if info["attack"] == 0:
+            warn.append("공격0")
+        problems += len(warn)
+        print(
+            f"  {info['id']:>5} {info['status']:<8} {info['total']:>4} "
+            f"{info['python']:>3}({info['ratio'] * 100:.0f}%) {info['attack']:>4} "
+            f"{info['findings']:>7} {info['tokens']:>10,} {hh}h{mm:02d}m  {', '.join(warn)}"
+        )
+    return 1 if problems else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -52,7 +249,29 @@ def main() -> int:
         action="store_true",
         help="기본 프로필이 없으면 deepseek-flash 를 승격",
     )
+    ap.add_argument(
+        "--item",
+        metavar="ID",
+        help="원장 항목 본문(소요/위험/DoD)을 출력한다. 예: --item A1",
+    )
+    ap.add_argument(
+        "--task",
+        metavar="ID",
+        help="태스크의 도구 사용률(python 비율/공격 도구/finding/토큰/소요)을 분석한다. 예: --task 287",
+    )
+    ap.add_argument(
+        "--recent",
+        action="store_true",
+        help=f"최근 완료 태스크 {RECENT_LIMIT}개를 표로 비교한다",
+    )
     args = ap.parse_args()
+
+    if args.item:
+        return ledger_item(args.item)
+    if args.task:
+        return task_report(args.task)
+    if args.recent:
+        return recent_report()
 
     problems: list[str] = []
     notes: list[str] = []
