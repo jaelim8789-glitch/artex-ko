@@ -52,15 +52,16 @@
 
 ## B. 공격 성과
 
-### B1. 인증 후 영역 실사용 (auth_session) — 🔄 코드 수정 완료, 실측 대기
+### B1. 인증 후 영역 실사용 (auth_session) — ✅ 완료(실측)
 - 소요: 2~4시간 / 위험: 낮음 / 의존: A2 권장
 - **원인 규명(코드 근거)**: `agent/worker.go` 의 auth_session 안내가 `if sourcemap` 블록 **안에** 있었다. sourcemap 이 꺼지면 도구는 등록되는데 프롬프트 안내만 사라진다. 이것이 0회 호출의 구조적 원인 중 하나.
 - 수정: `authSession` 플래그를 분리해 독립 조건으로. 안내에 "계정 없으면 이 도구를 쓰지 말라" 명시. `planner.go` 에 "로그인 폼 발견 시(강제)" 3단계 규칙 추가.
+- **실측(태스크 #690, Juice Shop 127.0.0.1:3001)**: `auth_session` 1회 호출 → `logged_in=true`, `login_status=200`, `token_found=true`, **`auth_gained=true`**, 요청 15회(probe 포함). LLM 21회/입력 459,154 토큰/총 소요 약 2분.
 - DoD:
-  - [ ] Juice Shop 로그인 계정을 goal 에 넣은 태스크에서 `auth_session` 호출 > 0 — **미측정(관리자 비밀번호 미상으로 API 태스크 생성 불가)**
-  - [ ] 결과에 `auth_gained=true` 최소 1건 — **미측정**
-  - [x] 호출 0회였다면 원인 규명 + 코드/프롬프트 수정 — 코드 원인 확인 + 수정 + `TestWebAttackBlockAuthSessionIndependent` PASS
-  - [x] 실제 worker 프롬프트에 auth_session 절차가 들어가는지 확인 — `TestWorkerPromptCarriesAuthSessionProcedure` PASS(미등록 시 미노출도 확인)
+  - [x] Juice Shop 로그인 계정을 goal 에 넣은 태스크에서 `auth_session` 호출 > 0 — **1회 확인**
+  - [x] 결과에 `auth_gained=true` 최소 1건 — **확인**
+  - [x] 호출 0회였다면 원인 규명 + 코드/프롬프트 수정 — 코드 원인 확인 + 수정
+  - [x] 실제 worker 프롬프트에 auth_session 절차가 들어가는지 확인 — `TestWorkerPromptCarriesAuthSessionProcedure` PASS
 
 ### B2. 정찰 조기 종료 + 공격 강제 — ✅ 완료
 - 소요: 1시간 / 위험: 낮음 / 의존: 없음
