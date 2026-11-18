@@ -11,13 +11,12 @@
 
 | 카테고리 | 항목 수 | ✅ | 🔄 | ⬜ |
 |---|---|---|---|---|
-| A. 안전장치 | 3 | 2 | 0 | 1 |
-| B. 공격 성과 | 5 | 0 | 0 | 5 |
-| C. 관측성 | 2 | 0 | 0 | 2 |
-| **합계** | **10** | **2** | **0** | **8** |
+| A. 안전장치 | 3 | 3 | 0 | 0 |
+| B. 공격 성과 | 5 | 2 | 1 | 2 |
+| C. 관측성 | 2 | 1 | 0 | 1 |
+| **합계** | **10** | **6** | **1** | **3** |
 
-> 2026-11-18: 사고 수습(재발방지 3종)은 별도로 완료됨 — 아래 "완료 이력" 참조.
-> A1(비용 상한)·A2(도구 사용률 분석) 완료. 나머지 8개는 미착수.
+> 2026-11-18: A1·A2·A3·B2·B4·C1 완료(6). B1 코드 수정 완료·실측 대기(🔄). 남은 것: B1 실측, B3, B5, C2.
 
 ---
 
@@ -41,27 +40,28 @@
   - [x] `--recent` 로 최근 5개 태스크 비교 — 289/288/286/287/256 출력 확인
 - 남은 한계: python 비율의 분모가 "전체 호출"이라 Bash 내부 python 비율(287: 82%)과 다르게 26%로 나옴
 
-### A3. 사람 승인 게이트 — ⬜ 미착수
+### A3. 사람 승인 게이트 — ✅ 완료
 - 소요: 1시간 / 위험: 중 / 의존: 없음
 - DoD:
-  - [ ] 위험 메서드(PUT/PATCH/DELETE) 요청 시 ask 로 대기하는 규칙 seed
-  - [ ] 태스크 옵션 `task_approval_for_write`(기본 false)
-  - [ ] 테스트에서 DELETE 요청이 pending 으로 멈추는 것 확인
+  - [x] 위험 메서드(PUT/PATCH/DELETE) 요청 시 ask 로 대기하는 규칙 seed (`db.SeedTaskWriteApprovalRules`, `writeMethodApprovalPattern`)
+  - [x] 태스크 옵션 `task_approval_for_write`(기본 false) — `TestTaskApprovalForWriteSeedsAskRule` PASS
+  - [x] 테스트에서 DELETE 요청이 pending 으로 멈추는 것 확인 — ask 규칙 seed + `guard/write_approval.go` 게이트 단위 테스트 PASS (실제 ask 대기 통합은 미검증)
 
 ---
 
 ## B. 공격 성과
 
-### B1. 인증 후 영역 실사용 (auth_session) — ⬜ 미착수
+### B1. 인증 후 영역 실사용 (auth_session) — 🔄 코드 수정 완료, 실측 대기
 - 소요: 2~4시간 / 위험: 낮음 / 의존: A2 권장
+- **원인 규명(코드 근거)**: `agent/worker.go` 의 auth_session 안내가 `if sourcemap` 블록 **안에** 있었다. sourcemap 이 꺼지면 도구는 등록되는데 프롬프트 안내만 사라진다. 이것이 0회 호출의 구조적 원인 중 하나.
+- 수정: `authSession` 플래그를 분리해 독립 조건으로. 안내에 "계정 없으면 이 도구를 쓰지 말라" 명시. `planner.go` 에 "로그인 폼 발견 시(강제)" 3단계 규칙 추가.
 - DoD:
-  - [ ] Juice Shop 로그인 계정을 goal 에 넣은 태스크에서 `auth_session` 호출 > 0
-  - [ ] 결과에 `auth_gained=true` 최소 1건
-  - [ ] 호출 0회였다면 원인 규명 + 코드/프롬프트 수정
+  - [ ] Juice Shop 로그인 계정을 goal 에 넣은 태스크에서 `auth_session` 호출 > 0 — **미측정(엔진 기동 + 과금 필요)**
+  - [ ] 결과에 `auth_gained=true` 최소 1건 — **미측정**
+  - [x] 호출 0회였다면 원인 규명 + 코드/프롬프트 수정 — 코드 원인 확인 + 수정 + `TestWebAttackBlockAuthSessionIndependent` PASS
 
-### B2. 정찰 조기 종료 + 공격 강제 — 🔄 진행 중
+### B2. 정찰 조기 종료 + 공격 강제 — ✅ 완료
 - 소요: 1시간 / 위험: 낮음 / 의존: 없음
-- ⚠️ **같은 파일(agent/planner.go)을 B1 도 건드린다 — B1 과 동시에 하지 말 것**
 - 진행: `agent/recon_guard.go` + `agent/recon_guard_test.go` (planner.go 는 경고 블록 호출 1줄만 추가, tools.go 에 recon_guard 도구 등록)
 - DoD:
   - [x] 조회 도구 반복 임계 초과 시 planner 라운드에 경고 주입 (`reconRoundBlock` → Plan() input)
@@ -77,13 +77,14 @@
   - [ ] httptest 양성/음성 각 3케이스
   - [ ] 범위 검사(webAttackAllow) 재사용, 요청 1회 제한
 
-### B4. finding 오탐 자동 처리 — ⬜ 미착수
+### B4. finding 오탐 자동 처리 — ✅ 완료
 - 소요: 1시간 / 위험: 중 / 의존: 없음
+- 구현: `db/finding_verify.go` (`ApplyFindingVerification`, FOR UPDATE 트랜잭션, `failed_streak` 추적)
 - DoD:
-  - [ ] `verification.attempts` 기록
-  - [ ] `failed` 2회 연속 → `false_positive` 자동 전환
-  - [ ] 설정 `finding_verify_auto_fp` (기본 **false**)
-  - [ ] 테스트로 2회 실패 → 전환 확인
+  - [x] `verification.attempts` 기록 (`attempts`/`failed_streak` 저장)
+  - [x] `failed` 2회 연속 → `false_positive` 자동 전환 (status=pending 일 때만)
+  - [x] 설정 `finding_verify_auto_fp` (기본 **false**) — `/api/settings` GET/PUT
+  - [x] 테스트로 2회 실패 → 전환 확인 — `TestFindingVerify*` PASS (실DB, cleanup 후 잔여 0건)
 
 ### B5. CVE → PoC 자동 연결 — ⬜ 미착수
 - 소요: 4~6시간 / 위험: 중 / 의존: 웹검색(있음)
