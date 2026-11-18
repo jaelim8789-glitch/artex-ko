@@ -17,7 +17,9 @@ func TestWorkerOpsecBlock(t *testing.T) {
 	if n := len([]rune(got)); n > 400 {
 		t.Fatalf("workerOpsecBlock is %d runes, budget is 400", n)
 	}
-	for _, want := range []string{"-A 'Mozilla/5.0", "traffic_get", "403/429", "ARTEX_HTTP_USER_AGENT"} {
+	// 403 no longer means "stop after two": the 5-step ladder comes first and the
+	// gate (bypass_gate.go) enforces it on the wire; only 429/캡차 still stop a run.
+	for _, want := range []string{"-A 'Mozilla/5.0", "traffic_get", "403/405/404", "bypass_debt", "429/캡차 2연속이면 중단", "ARTEX_HTTP_USER_AGENT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("workerOpsecBlock missing %q:\n%s", want, got)
 		}

@@ -181,7 +181,7 @@ func selectedHeaders(h http.Header) map[string]string {
 }
 
 // probeOne performs a single GET/HEAD and reduces the response.
-func probeOne(ctx context.Context, c *http.Client, method, target, path string) httpProbeResult {
+func probeOne(ctx context.Context, c *http.Client, method, target, path string, gate *bypassSendGate) httpProbeResult {
 	u, err := normalizeProbeURL(target, path)
 	if err != nil {
 		return httpProbeResult{URL: strings.TrimSpace(target), Error: err.Error()}
@@ -193,6 +193,15 @@ func probeOne(ctx context.Context, c *http.Client, method, target, path string) 
 		return pr
 	}
 	httpidentity.Apply(req)
+	// Bypass gate: every probe is tracked, and a repeat of a blocked path is
+	// refused unless it is a newer ladder variant. UA is taken AFTER
+	// httpidentity.Apply so the header rung sees what actually goes on the wire.
+	rec := bypassProbeRecord(req)
+	if gate != nil {
+		if d := gate.check(rec); d.Block {
+			return httpProbeResult{URL: u, Error: "차단됨(미전송) — " + d.Reason}
+		}
+	}
 	started := time.Now()
 	resp, err := c.Do(req)
 	pr.ElapsedMS = time.Since(started).Milliseconds()
@@ -203,6 +212,9 @@ func probeOne(ctx context.Context, c *http.Client, method, target, path string) 
 	defer resp.Body.Close()
 	pr.URL = resp.Request.URL.String()
 	pr.Status = resp.StatusCode
+	if gate != nil {
+		gate.note(bypassOutcome{bypassRecord: rec, Status: pr.Status})
+	}
 	pr.Headers = selectedHeaders(resp.Header)
 	pr.ContentLength = resp.ContentLength
 	if method == http.MethodGet {
@@ -212,8 +224,41 @@ func probeOne(ctx context.Context, c *http.Client, method, target, path string) 
 	return pr
 }
 
+// bypassProbeRecord reduces an outbound probe request to the fields the bypass
+// gate reads. The probe sends no body, so the content-type rung can never be
+// evidenced by it — that is a fact about the probe, not a missing record.
+func bypassProbeRecord(req *http.Request) bypassRecord {
+	rec := bypassRecord{Method: req.Method, Headers: map[string]string{}, Group: bypassCanonicalPath("/")}
+	if req.URL != nil {
+		// RawPath keeps "%2F"-style encodings distinct from "/" — URL.Path would
+		// decode them, and that difference IS the encoding rung.
+		raw := req.URL.EscapedPath()
+		if req.URL.RawPath != "" && req.URL.RawPath != raw {
+			raw = req.URL.RawPath
+		}
+		if p, ok := requestPath(raw); ok {
+			rec.Path = p
+			rec.Group = bypassCanonicalPath(p)
+		}
+		rec.RawURI = req.URL.RequestURI()
+	}
+	// Only the request headers the gate inspects, never anything else.
+	for _, name := range bypassHeaderMarkers {
+		if v := req.Header.Get(name); v != "" {
+			rec.Headers[name] = v
+		}
+	}
+	return rec
+}
+
 // RunHTTPProbe probes every (target, path) pair and never returns a body.
 func RunHTTPProbe(ctx context.Context, o HTTPProbeOpts, targets []string, paths []string, method string, followRedirects bool) (httpProbeOutcome, error) {
+	return runHTTPProbe(ctx, o, targets, paths, method, followRedirects, nil)
+}
+
+// runHTTPProbe is RunHTTPProbe with the per-run bypass gate attached (nil = no
+// gate, the historical behaviour).
+func runHTTPProbe(ctx context.Context, o HTTPProbeOpts, targets []string, paths []string, method string, followRedirects bool, gate *bypassSendGate) (httpProbeOutcome, error) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
 		method = http.MethodGet
@@ -241,7 +286,7 @@ func RunHTTPProbe(ctx context.Context, o HTTPProbeOpts, targets []string, paths 
 				out.Truncated = true
 				return out, nil
 			}
-			out.Results = append(out.Results, probeOne(ctx, client, method, t, p))
+			out.Results = append(out.Results, probeOne(ctx, client, method, t, p, gate))
 		}
 	}
 	return out, nil
@@ -301,11 +346,15 @@ func ScaffoldHTTPProbeTool(o HTTPProbeOpts, sessionTargets func() []string) acto
 				return actool.Text("http_probe: 작업 범위 밖 대상은 프로브할 수 없습니다: " + strings.Join(denied, ", ")), nil
 			}
 		}
-		res, err := RunHTTPProbe(ctx, o, targets, a.Paths, a.Method, a.FollowRedirects)
+		gate := bypassSendGateFor(ctx)
+		res, err := runHTTPProbe(ctx, o, targets, a.Paths, a.Method, a.FollowRedirects, gate)
 		b, _ := json.Marshal(res)
 		out := string(b)
 		if err != nil {
 			out += "\n\n경고: " + err.Error()
+		}
+		if debt := gate.assessment().Debt; len(debt) > 0 {
+			out += "\n\n우회 진행(차단된 경로):\n- " + strings.Join(bypassDebtLines(debt, bypassMaxReported), "\n- ")
 		}
 		return actool.Text(out), nil
 	}

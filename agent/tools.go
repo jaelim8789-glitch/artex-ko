@@ -175,6 +175,10 @@ type ToolSet struct {
 	// goals decomposer (round-0 has no running planner to inform) and workers → those
 	// fall back to the bare notify.
 	notifyGoal func(texts []string)
+	// bypassResolve reads the task's recorded traffic for the bypass gate
+	// (bypass_debt tool + planner round warning). nil = capture off; the gate then
+	// reports "unverifiable" instead of guessing that the ladder was complete.
+	bypassResolve BypassResolver
 	// notifyHint, if set, wakes the planner AND records ONE "人新增了 N 条战略提示：…"
 	// trigger for a whole add_hint call (batch-aware — one call, one trigger) so the next
 	// round is told the round was fired by a new hint and spells the hint out, instead of
@@ -415,7 +419,7 @@ func (t *ToolSet) writeExpTool(name, desc string, schema map[string]any, run fun
 // bespoke guard instead.
 func (t *ToolSet) needExploration(name string, run func(context.Context, json.RawMessage) (actool.Result, error)) func(context.Context, json.RawMessage) (actool.Result, error) {
 	return func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-		if t.ts == nil {
+		if t.ts == nil || (name == "bypass_debt" && t.taskID <= 0) {
 			return actool.Errorf(name + " 需要任务上下文（探索图）：当前 agent 不在某个任务内运行，取不到任务的探索图，该工具不可用。请在任务内使用它，或改用带 task_id 的跨任务读取工具（get_task_node_detail / list_task_findings / get_task_graph 等）。"), nil
 		}
 		return run(ctx, in)
@@ -2173,6 +2177,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
+		// bypass_debt：막힌 경로가 5단계 우회를 실제로 거쳤는지 녹화 요청 기록으로 판정.
+		t.bypassDebtTool(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
 		t.addFinding(),

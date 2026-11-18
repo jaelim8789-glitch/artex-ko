@@ -598,6 +598,11 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// (agentsForTask),Compactor 必须接在这里。走任务路由的 planner provider(§4:与 agent
 	// 同模型,随任务 LLM 链解析),压缩用 Complete 一次性生成 body。
 	pl.SetCompactor(agent.NewCompactor(plannerRuntime, "task-router"))
+	// bypass gate: the planner's per-round warning and the bypass_debt tool judge
+	// 403/404 paths against the requests the task actually recorded. Capture off →
+	// the gate reports "unverifiable", never "no debt".
+	pl.SetBypassResolver(s.bypassOutcomes)
+	wk.SetBypassResolver(s.bypassOutcomes)
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
 	main.SetFindingRecorder(s.evidenceStore())
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)

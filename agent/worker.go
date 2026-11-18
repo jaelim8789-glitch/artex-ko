@@ -110,6 +110,9 @@ type Worker struct {
 	scanHalted func() bool
 	// toolRatePerMin is the global external-tool rate limit per minute. nil/0 = unlimited.
 	toolRatePerMin func() int
+	// bypassResolve reads the task's recorded traffic for bypass_debt. nil =
+	// capture off (the tool then reports "unverifiable").
+	bypassResolve BypassResolver
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -255,6 +258,10 @@ func (w *Worker) SetGlobalScanHalt(fn func() bool) { w.scanHalted = fn }
 // SetToolRateLimit wires the global external-tool rate limit (per minute,
 // 0 = unlimited). Read on every tool call.
 func (w *Worker) SetToolRateLimit(fn func() int) { w.toolRatePerMin = fn }
+
+// SetBypassResolver wires the task's recorded-traffic reader for the bypass gate
+// (bypass_debt tool). nil = capture off.
+func (w *Worker) SetBypassResolver(fn BypassResolver) { w.bypassResolve = fn }
 
 // bashScopeEnabled reports whether the Bash scope check runs (default yes).
 func (w *Worker) bashScopeEnabled() bool { return w.bashScopeOn == nil || w.bashScopeOn() }
@@ -421,7 +428,7 @@ func workerOpsec(recording bool) string {
 
 const workerOpsecBlock = "\n\n**차단 회피**: " +
 	"\n- 명령행 요청에 브라우저 헤더(`-A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/...` `chrome/120.0.0.0 Safari/537.36'`) — 기본 UA(Go-http-client/python-requests)는 WAF 서명입니다." +
-	"\n- 같은 payload·경로 반복 금지: 변형마다 값만 바꿔 1회씩, 판정은 traffic_get; 403/429/캡차 2연속이면 방향 중단." +
+	"\n- 같은 경로 반복 금지: 변형당 1회, 판정은 traffic_get. 403/405/404 면 a~e 5단계부터(단계당 1회, 진척은 bypass_debt). 429/캡차 2연속이면 중단." +
 	"\n- 내장 도구(http_probe·webattack·정찰)는 요청마다 실제 브라우저 UA 풀에서 하나를 골라 씁니다. `ARTEX_HTTP_USER_AGENT` 로 고정할 수 있습니다."
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
@@ -519,6 +526,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTaskID(taskID)
+	tsx.SetBypassResolver(w.bypassResolve) // bypass_debt: recorded 403/404 ladder state
 	coverageEnabled := as == nil || as.CoverageEnabled(taskID)
 	tsx.SetCoverageEnabled(coverageEnabled)
 	if as != nil {
@@ -592,6 +600,12 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	searchTools, suppressSDKSearch := webSearchToolsFor(w.webSearch)
 	base = append(base, searchTools...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
+	// Bypass gate for this run: http_probe consults it before every send, so a
+	// second request to a path that already answered 403/405/404 is refused
+	// unless it is a NEWER ladder step, and the per-path variant budget caps the
+	// total. It only ever sees requests this run actually sent.
+	gate := newBypassSendGate()
+	ctx = context.WithValue(ctx, bypassGateKey{}, gate)
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
 	if suppressSDKSearch {
