@@ -49,10 +49,17 @@ var bypassSteps = []bypassStep{stepMethod, stepContentType, stepEncoding, stepHe
 // path counts as "tested" and the direction may close.
 const bypassRequiredSteps = 3
 
+// BypassRequiredSteps is bypassRequiredSteps for callers outside agent (the
+// failure-map API reports the same floor it judges by).
+const BypassRequiredSteps = bypassRequiredSteps
+
 // bypassVariantBudget caps distinct bypass variants per blocked path. The 5
 // steps produce at most 10 variants, so the budget covers two full ladders and
 // no more; once spent, escalation is refused (and the debt released).
 const bypassVariantBudget = 10
+
+// BypassVariantBudget is bypassVariantBudget for callers outside agent.
+const BypassVariantBudget = bypassVariantBudget
 
 // bypassHeaderMarkers are the header names the header rung may be evidenced by.
 var bypassHeaderMarkers = []string{

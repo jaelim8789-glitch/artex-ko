@@ -2190,6 +2190,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
 		// bypass_debt：막힌 경로가 5단계 우회를 실제로 거쳤는지 녹화 요청 기록으로 판정.
 		t.bypassDebtTool(),
+		// recon_guard：실행 기록으로 조회 반복(정찰만 반복) 판정 — 경고 전용.
+		t.reconGuardTool(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
 		t.addFinding(),

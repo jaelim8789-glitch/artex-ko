@@ -59,13 +59,14 @@
   - [ ] 결과에 `auth_gained=true` 최소 1건
   - [ ] 호출 0회였다면 원인 규명 + 코드/프롬프트 수정
 
-### B2. 정찰 조기 종료 + 공격 강제 — ⬜ 미착수
+### B2. 정찰 조기 종료 + 공격 강제 — 🔄 진행 중
 - 소요: 1시간 / 위험: 낮음 / 의존: 없음
 - ⚠️ **같은 파일(agent/planner.go)을 B1 도 건드린다 — B1 과 동시에 하지 말 것**
+- 진행: `agent/recon_guard.go` + `agent/recon_guard_test.go` (planner.go 는 경고 블록 호출 1줄만 추가, tools.go 에 recon_guard 도구 등록)
 - DoD:
-  - [ ] 조회 도구 반복 임계 초과 시 planner 라운드에 경고 주입
-  - [ ] 단위 테스트(경고 발생/미발생)
-  - [ ] 강제는 하지 않고 경고만(부하 방지)
+  - [x] 조회 도구 반복 임계 초과 시 planner 라운드에 경고 주입 (`reconRoundBlock` → Plan() input)
+  - [x] 단위 테스트(경고 발생/미발생) — `go test ./agent/ -run TestRecon` 10건 PASS (클린 워크트리)
+  - [x] 강제는 하지 않고 경고만(부하 방지) — 차단/거부 코드 없음
 
 ### B3. 계정 없는 대상 인증 우회 3종 (auth_bypass) — ⬜ 미착수
 - 소요: 2시간 / 위험: 낮음 / 의존: 없음
@@ -96,12 +97,13 @@
 
 ## C. 관측성
 
-### C1. 실패 지도(failure map) — ⬜ 미착수
+### C1. 실패 지도(failure map) — ✅ 완료
 - 소요: 1시간 / 위험: 낮음 / 의존: bypass_gate(있음)
+- 구현: `agent/bypass_assess.go`(기존 bypassVariantSet.note 재사용) / `server/failure_map.go` / `report/report.go` 섹션 / `server/server.go` 라우트 1줄
 - DoD:
-  - [ ] `GET /api/tasks/{id}/failure-map` 응답
-  - [ ] 403/404 경로 + 시도한 우회 단계 + 남은 단계 표
-  - [ ] 리포트에 섹션 추가
+  - [x] `GET /api/tasks/{id}/failure-map` 응답 (`TestFailureMapEndpoints`)
+  - [x] 403/404 경로 + 시도한 우회 단계 + 남은 단계 표 (`paths[].statuses/steps_done/remaining`)
+  - [x] 리포트에 섹션 추가 (`## 실패 지도`, TOC 4번)
 
 ### C2. 태스크 이어하기 — ⬜ 미착수
 - 소요: 2시간 / 위험: 중 / 의존: 없음

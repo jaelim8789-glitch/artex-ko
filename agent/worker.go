@@ -386,10 +386,13 @@ func shellSpec() string {
 // when those tools are actually registered, so the prompt never names a tool the
 // model cannot call. It spells out the procedure (not "find bugs") because that
 // is the difference measured between "0 findings" and a real engagement.
-// authSelf mirrors the auth_session half of webAttackBlock: worker.go registers
-func webAttackBlock(jwt, sourcemap, credential bool) string {
+// jwt/sourcemap/auth_session are registered together (see worker.go), so the
+// auth_session note is keyed on its own flag rather than riding on sourcemap:
+// gated on sourcemap it silently disappeared whenever that one tool was off,
+// leaving a registered tool with no prompt hint at all.
+func webAttackBlock(jwt, sourcemap, authSession, credential bool) string {
 	var b strings.Builder
-	if jwt || sourcemap || credential {
+	if jwt || sourcemap || authSession || credential {
 		b.WriteString("\n\n**웹 공격면 도구**：")
 	}
 	if jwt {
@@ -397,7 +400,9 @@ func webAttackBlock(jwt, sourcemap, credential bool) string {
 	}
 	if sourcemap {
 		b.WriteString("\n- sourcemap_hunt：SPA 프론트 번들이 HTML 에 없을 때 사용합니다. 번들에서 API 경로·env 키·시크릿 후보를 뽑고 *.map 원본 소스까지 수집합니다. 추출된 경로/시크릿은 **후보**일 뿐이며, 실제 응답으로 검증하기 전에는 finding 이 아닙니다.")
-		b.WriteString("\n- auth_session：로그인 폼/API 를 찾으면 auth_session 으로 인증 후 영역을 확인하라(1회만 시도).")
+	}
+	if authSession {
+		b.WriteString("\n- auth_session：로그인 폼/API 를 찾았고 **계정 1쌍이 있을 때** 1회 호출합니다. 로그인 1회 후 세션(쿠키/Bearer)을 유지한 채 probe_paths 를 재요청해, 비로그인 401/403 이 로그인 후 2xx 로 바뀌는 **인증 후 영역**을 찾습니다. 계정이 없으면 이 도구를 쓰지 말고 아래 인증 우회 절차로 가십시오.")
 	}
 	if credential {
 		b.WriteString("\n- credential_attack：저속 자격증명 스프레이. 후보 목록은 운영자가 등록한 것만 쓰이며 **네가 목록을 지정할 수 없습니다**. 짧은 목록 × 3초 이상 간격 × 호출당 상한이 강제됩니다. 대상이 잠금 정책을 걸면 즉시 중단하고 429/403 을 사실로 기록하십시오.")
@@ -553,9 +558,10 @@ func workerSystemWithWebAttack(proxyAddr, caCert, dataDir, runDir string, jwt, s
 		return workerSystem(proxyAddr, caCert, dataDir, runDir)
 	}
 	webAttack := jwt || sourcemap // worker.go registers jwt/sourcemap/auth_session together
+	authSession := webAttack
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + shellSpec() +
-		webAttackBlock(jwt, sourcemap, credential) + redTeamMandate +
+		webAttackBlock(jwt, sourcemap, authSession, credential) + redTeamMandate +
 		toolChoiceBlockCovered(webAttack || credential, false, jwt, webAttack, sourcemap, credential, false, caCert != "") +
 		workerOpsec(caCert != "") + langDirective(resolveOutputLang())
 }

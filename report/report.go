@@ -30,6 +30,22 @@ type Input struct {
 	// AssetLabels maps asset id → human label. Used to name the assets a finding
 	// points at (finding payload "asset_ids").
 	AssetLabels map[int64]string
+	// FailureMap is the task's blocked-path map (ledger C1): which paths answered
+	// 403/404, the bypass rungs tried and what is left for the next task.
+	// FailureMapVerified=false means the recorded traffic could not be read, so
+	// an empty map must not read as "nothing was blocked".
+	FailureMap         []FailureMapRow
+	FailureMapVerified bool
+	FailureMapNote     string
+}
+
+// FailureMapRow is one blocked path rendered in the report's failure-map table.
+type FailureMapRow struct {
+	Path      string
+	Statuses  string
+	StepsDone []string
+	Remaining []string
+	Closed    bool
 }
 
 type findingView struct {
@@ -180,8 +196,9 @@ func Markdown(in Input) string {
 	b.WriteString("1. [요약](#요약)\n")
 	b.WriteString("2. [자산 커버리지](#자산-커버리지)\n")
 	b.WriteString("3. [공격 경로](#공격-경로)\n")
+	b.WriteString("4. [실패 지도](#실패-지도)\n")
 	if len(fs) > 0 {
-		b.WriteString("4. [취약점](#취약점)\n\n")
+		b.WriteString("5. [취약점](#취약점)\n\n")
 	} else {
 		b.WriteString("\n")
 	}
@@ -253,7 +270,23 @@ func Markdown(in Input) string {
 		}
 	}
 
-	// 4. Findings detail
+	// 4. Failure map (ledger C1): blocked paths, tried bypass steps, what is left.
+	b.WriteString("\n## 실패 지도\n\n")
+	b.WriteString("다음 작업이 처음부터 다시 시도하지 않도록, 차단(403/404)된 경로와 시도한 우회 단계, 남은 단계를 기록합니다.\n\n")
+	switch {
+	case !in.FailureMapVerified:
+		fmt.Fprintf(&b, "_차단 경로를 검증할 수 없습니다: %s_\n", nz(in.FailureMapNote, "녹화 트래픽을 읽지 못했습니다"))
+	case len(in.FailureMap) == 0:
+		b.WriteString("_녹화된 요청에서 403/404 로 차단된 경로가 없습니다._\n")
+	default:
+		b.WriteString("| 경로 | 상태 | 시도한 단계 | 남은 단계 |\n| --- | --- | --- | --- |\n")
+		for _, r := range in.FailureMap {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n",
+				mdCell(r.Path), nz(mdCell(r.Statuses), "-"), mdCell(nz(strings.Join(r.StepsDone, ", "), "없음")), mdCell(failureMapRemaining(r)))
+		}
+	}
+
+	// 5. Findings detail
 	b.WriteString("\n## 취약점\n\n")
 	if len(fs) == 0 {
 		b.WriteString("_이번에 확인된 취약점이 없습니다._\n\n")
@@ -285,4 +318,21 @@ func nz(s, d string) string {
 		return d
 	}
 	return s
+}
+
+// mdCell escapes a value so it cannot break the table's cell separators.
+func mdCell(s string) string {
+	return strings.NewReplacer("|", "\\|", "\n", " ").Replace(strings.TrimSpace(s))
+}
+
+// failureMapRemaining renders the row's "left" column: the concrete forms never
+// sent while the ladder is open, or the reason it closed.
+func failureMapRemaining(r FailureMapRow) string {
+	if r.Closed {
+		return "없음(닫힘)"
+	}
+	if len(r.Remaining) == 0 {
+		return "남은 단계 기록 없음"
+	}
+	return strings.Join(r.Remaining, "; ")
 }

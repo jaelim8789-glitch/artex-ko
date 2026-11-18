@@ -599,6 +599,14 @@ ON CONFLICT DO NOTHING`,
 // Exported as a package const only so the seeded regex is unit-testable without a DB.
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
+// writeMethodApprovalPattern is the task-level counterpart of the DELETE seeds
+// above: when a task sets task_approval_for_write, seedTaskWriteApprovalRules
+// stores this pattern as an ask rule under that task (NOT in intercept_rules), so
+// a PUT/PATCH/DELETE request waits for a human instead of running. The curl/wget
+// and Python/JS client forms mirror the DELETE seeds, widened to PUT/PATCH.
+// Exported only so the regex is unit-testable without a DB.
+const writeMethodApprovalPattern = `(?i)\b(?:curl|wget|xh)\b[^|\n&;"]{0,300}(?:\s-X\s*|\s--request[=\s]+|\s--method[=\s]+)\W{0,2}(?:PUT|PATCH|DELETE)\b|\b(?:requests|httpx|aiohttp|urllib\.request)\.(?:put|patch|delete)\s*\(|session\.(?:put|patch|delete)\s*\(|client\.(?:put|patch|delete)\s*\(|axios\.(?:put|patch|delete)\s*\(|method\s*[:=]\s*['"](?:PUT|PATCH|DELETE)['"]`
+
 func (d *DB) seedDefaultInterceptRulesV3() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v3"); v == "done" {
 		return nil

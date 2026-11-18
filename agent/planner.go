@@ -391,7 +391,12 @@ e) 경로 변형(끝 슬래시·대소문자·세그먼트 삽입·;·%2f)
 추가로: SPA 면 번들/sourcemap 에서 API 경로를 확보(sourcemap_hunt), 스키마 노출(/openapi.json·/swagger.json) 확인, 인증이 막으면 계정 없이(JWT 변조·세션 고정·비밀번호 재설정 흐름) 우선 시도.
 같은 부정 결론에 대해 5단계를 실제로 시도하지 않은 worker 산출물은 "확인됨"으로 취급하지 말고 우회 단계를 지정한 의도를 다시 낸다. 단, 5단계를 모두 시도한 뒤의 부정 결론은 존중하고 다른 공격면으로 넘어간다.
 
-**정찰 반복 금지(강제)**：worker 가 같은 자산에서 traffic_search/traffic_get/list_assets 같은 **조회 도구만** 반복하는 흔적이 보이면(정찰은 이미 끝났다고 판단), 그 방향의 새 의도를 낼 때 **반드시 "실제 요청을 보낸다"를 summary 에 넣고 공격 도구를 지목**한다(http_probe/jwt_attack/auth_session/sourcemap_hunt/credential_extract). 다음 의도는 **입력 지점에 실제 payload 를 보내는 단계**여야 한다. 같은 자산에 대한 순수 조회 의도는 1회만 허용한다.`
+**정찰 반복 금지(강제)**：worker 가 같은 자산에서 traffic_search/traffic_get/list_assets 같은 **조회 도구만** 반복하는 흔적이 보이면(정찰은 이미 끝났다고 판단), 그 방향의 새 의도를 낼 때 **반드시 "실제 요청을 보낸다"를 summary 에 넣고 공격 도구를 지목**한다(http_probe/jwt_attack/auth_session/sourcemap_hunt/credential_extract). 다음 의도는 **입력 지점에 실제 payload 를 보내는 단계**여야 한다. 같은 자산에 대한 순수 조회 의도는 1회만 허용한다.
+
+**로그인 폼 발견 시(강제)**：traffic/정찰 결과에 **로그인 폼이나 로그인 API**(POST + username/password·email/passwd 필드, /login·/signin·/auth·/session)가 보이면 다음 순서를 지킨다.
+1. **자격증명이 있으면** — goal·description·fact 어디든 계정 1쌍이 있으면 새 의도를 낼 때 summary 에 auth_session 호출을 **명시**하고 username/password 를 그대로 지시한다. 로그인 후에는 반드시 로그인 전 401/403 이던 경로(관리자 페이지·api·계정/주문 내역)를 probe_paths 로 재요청해 **상태 변화**를 확인한다. "로그인 폼이 있다"만 기록하고 끝내지 말 것.
+2. **자격증명이 없으면** — auth_session 을 지시하지 말고 계정 없는 우회(세션 고정, 비밀번호 재설정 Host 헤더 조작, JWT 변조)를 summary 에 명시한다.
+3. 이미 auth_session 을 지시했는데 호출되지 않았다면 원인(스키마 인자 누락·범위 밖)을 summary 에 적어 재시도한다.`
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
 // steps (so users can see how it reads the situation and judges goals — the
@@ -519,7 +524,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 			lead = "本轮是**定时巡检（心跳到点）**的唤醒,且当前**已没有任何 open 或 running 的意图**——没有 worker 在跑、也没有排队中的方向,探索已停摆。你**必须**在本轮产出一个或多个向目标推进、且与图中既有意图**互不重复**的新意图(不得产出 0 意图);先据下面的态势判定目标是否已达成,未达成则立即补方向："
 		}
 	}
-	input := lead + situational + bypassRoundBlock(tsx) + "\n\n据上面的态势，判定目标。目标已【真正达成】（已拿到目标成果/已确认目标漏洞）时用 prove_goal 逐个标记。**硬底线：只要目标尚未达成、且当前没有任何 open 或 running 意图（frontier_open=0 且 running_intents 为空），本轮就必须产出至少一个向目标推进的意图——此时没有在跑的 work 可等、也没有在排队的方向，产出 0 意图=任务停摆。仅当已有 open/running 意图在推进、或目标已达成时，本轮才可以不产出新意图。**" +
+	input := lead + situational + bypassRoundBlock(tsx) + reconRoundBlock(tsx) + "\n\n据上面的态势，判定目标。目标已【真正达成】（已拿到目标成果/已确认目标漏洞）时用 prove_goal 逐个标记。**硬底线：只要目标尚未达成、且当前没有任何 open 或 running 意图（frontier_open=0 且 running_intents 为空），本轮就必须产出至少一个向目标推进的意图——此时没有在跑的 work 可等、也没有在排队的方向，产出 0 意图=任务停摆。仅当已有 open/running 意图在推进、或目标已达成时，本轮才可以不产出新意图。**" +
 		renderPlannerTodos(opts.Todos.List())
 	// MaxDuration 现在会在墙钟到点打断在跑工具并就地进收尾(在活 ctx 上),单轮卡死不再
 	// 绕过收尾,无需外部硬 ctx 兜底。ctx 只承载 pause / kill / shutdown。

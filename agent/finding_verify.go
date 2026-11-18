@@ -39,8 +39,18 @@ const (
 // finding_verify_enabled, default on). nil = off.
 var FindingVerificationEnabled func() bool
 
+// FindingAutoFalsePositiveEnabled is supplied by the host (settings key
+// finding_verify_auto_fp, default off): a finding that fails the re-check twice
+// in a row is flipped to false_positive. nil = off, so the old display-only
+// behaviour survives unless an operator turns it on.
+var FindingAutoFalsePositiveEnabled func() bool
+
 func findingVerificationEnabled() bool {
 	return FindingVerificationEnabled != nil && FindingVerificationEnabled()
+}
+
+func findingAutoFalsePositiveEnabled() bool {
+	return FindingAutoFalsePositiveEnabled != nil && FindingAutoFalsePositiveEnabled()
 }
 
 // FindingVerification is the verdict attached to a recorded finding.
@@ -140,7 +150,7 @@ func (v *webFindingVerifier) Save(ctx context.Context, findingID int64, fv Findi
 	if findingID <= 0 || fv.Verdict == "" || v.db == nil {
 		return
 	}
-	if err := v.db.SetFindingVerification(ctx, findingID, encodeFindingVerification(fv)); err != nil {
+	if _, _, err := v.db.ApplyFindingVerification(ctx, findingID, encodeFindingVerification(fv), findingAutoFalsePositiveEnabled(), db.DefaultAutoFalsePositiveAttempts); err != nil {
 		scopeGuardLogf("[finding-verify] 저장 실패 finding=%d: %v", findingID, err)
 	}
 }

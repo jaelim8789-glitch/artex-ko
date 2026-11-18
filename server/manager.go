@@ -258,7 +258,10 @@ const (
 	settingAgentTrafficBinding = "agent_traffic_binding"
 	// finding_verify_enabled 은 report_finding 직후의 결정론 재확인(토큰 0)이다.
 	// 기본 켜짐: 끄면 finding 에 verification 이 붙지 않는다(차단은 원래도 안 함).
-	settingFindingVerify    = "finding_verify_enabled"
+	settingFindingVerify = "finding_verify_enabled"
+	// settingFindingAutoFP 는 결정론 재확인이 failed 로 연속 2회 떨어지면 그 finding 의
+	// status 를 false_positive 로 자동 전환하는 스위치다(기본 꺼짐 — 운영자가 켜야 동작).
+	settingFindingAutoFP    = "finding_verify_auto_fp"
 	settingWebSearchOn      = "web_search_enabled"
 	settingWebSearchBackend = "web_search_backend"
 	settingBraveKey         = "brave_search_api_key"

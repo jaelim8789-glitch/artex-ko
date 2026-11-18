@@ -1276,7 +1276,7 @@ CREATE TABLE IF NOT EXISTS task_intercept_rules (
     id          BIGSERIAL PRIMARY KEY,
     task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     enabled     BOOLEAN NOT NULL DEFAULT true,
-    action      TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('block','allow')),
+    action      TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('block','allow','ask')),
     kind        TEXT NOT NULL CHECK (kind IN (
                     'exact_domain', 'exact_ip', 'exact_url',
                     'fuzzy_domain', 'fuzzy_ip', 'fuzzy_url',
@@ -1287,6 +1287,13 @@ CREATE TABLE IF NOT EXISTS task_intercept_rules (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_task_intercept_task ON task_intercept_rules(task_id);
+-- 任务级写请求审批门(task_approval_for_write)：seed 的 ask 规则靠该唯一索引去重，
+-- 重复创建任务不会重复落规则。
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_intercept_ask_rule ON task_intercept_rules(task_id, pattern) WHERE action='ask';
+-- 补旧库：action 增加 'ask'(任务级写请求人工审批)。旧库的 CHECK 只放行 block/allow。
+ALTER TABLE task_intercept_rules DROP CONSTRAINT IF EXISTS task_intercept_rules_action_check;
+ALTER TABLE task_intercept_rules ADD CONSTRAINT task_intercept_rules_action_check
+    CHECK (action IN ('block','allow','ask'));
 -- 补旧库(本会话早前建过该表、无 action 列)：加列(带 IF NOT EXISTS)。
 ALTER TABLE task_intercept_rules ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'block';
 DROP TRIGGER IF EXISTS trg_task_intercept_rules_upd ON task_intercept_rules;

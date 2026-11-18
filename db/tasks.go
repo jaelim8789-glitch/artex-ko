@@ -172,6 +172,9 @@ type TaskCreateOptions struct {
 	CoverageEnabled *bool
 	// InterceptRules 是任务级资产拦截规则,创建时随任务在同一事务内写入 task_intercept_rules。
 	InterceptRules []TaskInterceptRuleInput
+	// WriteApproval 是「写入请求人工审批」开关(task_approval_for_write,默认 false)。
+	// true 时在同一事务内落一条 ask 规则,PUT/PATCH/DELETE 请求要等人工批准才执行。
+	WriteApproval bool
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
@@ -268,6 +271,11 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, descripti
 	}
 	if err := insertTaskInterceptRules(tx, t.ID, opts.InterceptRules); err != nil {
 		return nil, err
+	}
+	if opts.WriteApproval {
+		if err := seedTaskWriteApprovalRules(tx, t.ID); err != nil {
+			return nil, err
+		}
 	}
 	if len(opts.LLMProfileIDs) == 0 {
 		t.LLMFailoverState = "default"

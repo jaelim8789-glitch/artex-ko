@@ -820,6 +820,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", s.taskCoverage)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", s.taskCoverageGraph)
 	mux.HandleFunc("GET /api/tasks/{id}/attack-coverage", s.taskAttackCoverage) // MITRE ATT&CK 전술별 의도 커버리지
+	mux.HandleFunc("GET /api/tasks/{id}/failure-map", s.taskFailureMap)         // 실패 지도: 403/404 경로·시도한 우회 단계·남은 단계
 	mux.HandleFunc("GET /api/tasks/{id}/asset-refs", s.taskAssetRefs)
 	mux.HandleFunc("POST /api/tasks/{id}/assets", s.attachTaskAssets)
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
@@ -1577,6 +1578,9 @@ type createTaskReq struct {
 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`  // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
+	// TaskApprovalForWrite 写入请求人工审批门;省略/null=默认 false(保持原行为)。
+	// true 时 PUT/PATCH/DELETE 请求会停下等人工批准(task_approval_for_write)。
+	TaskApprovalForWrite *bool `json:"task_approval_for_write,omitempty"`
 	// 무성과 중단(#133): NoResultSeconds>0 이면 그 초 동안 신규 finding 이 없을 때 자동 중단.
 	NoResultSeconds     int    `json:"no_result_seconds"`
 	NoResultMinFindings int    `json:"no_result_min_findings"`
@@ -1639,6 +1643,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds,
 		CoverageEnabled:     req.CoverageEnabled,
 		InterceptRules:      interceptRules,
+		WriteApproval:       req.TaskApprovalForWrite != nil && *req.TaskApprovalForWrite,
 		NoResultSeconds:     req.NoResultSeconds,
 		NoResultMinFindings: req.NoResultMinFindings,
 		NoResultMinSeverity: req.NoResultMinSeverity,
@@ -3451,7 +3456,9 @@ func (s *Server) settingsPayload() map[string]any {
 		"traffic_capture":       s.m.TrafficEnabled(),
 		"agent_traffic_binding": s.m.pg.GetBool(settingAgentTrafficBinding, false),
 		// report_finding 결정론 재확인(기본 켜짐). finding 단위로 매번 읽어 즉시 적용된다.
-		"finding_verify_enabled":   s.m.pg.GetBool(settingFindingVerify, true),
+		"finding_verify_enabled": s.m.pg.GetBool(settingFindingVerify, true),
+		// failed 2회 연속 → false_positive 자동 전환(기본 꺼짐). finding 마다 읽어 즉시 적용.
+		"finding_verify_auto_fp":   s.m.pg.GetBool(settingFindingAutoFP, false),
 		"llm_record":               s.m.LLMRecordEnabled(),
 		"web_search_enabled":       on,
 		"web_search_backend":       backend,
@@ -3588,6 +3595,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		AgentTrafficBinding *bool `json:"agent_traffic_binding"`
 		// report_finding 결정론 재확인 스위치(기본 켜짐). finding 마다 읽으므로 즉시 적용.
 		FindingVerify *bool `json:"finding_verify_enabled"`
+		// failed 2회 연속 → false_positive 자동 전환(기본 꺼짐). finding 마다 읽어 즉시 적용.
+		FindingAutoFP *bool `json:"finding_verify_auto_fp"`
 		LLMRecord     *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
@@ -4037,6 +4046,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.FindingAutoFP != nil {
+		if err := s.m.pg.SetBool(settingFindingAutoFP, *req.FindingAutoFP); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 	if req.TrafficCapture != nil {
 		if err := s.m.SetTrafficEnabled(*req.TrafficCapture); err != nil {
 			writeErr(w, 500, err.Error())
@@ -4457,10 +4472,13 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	for _, ia := range intentAssetsOf(s, taskID) {
 		labels[ia.AssetID] = ia.Label
 	}
+	fm := s.failureMapOf(t, taskID)
+	fmRows, fmVerified, fmNote := failureMapReportRows(fm)
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings,
 		Edges: edges, Nodes: nodes, AssetLabels: labels,
+		FailureMap: fmRows, FailureMapVerified: fmVerified, FailureMapNote: fmNote,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

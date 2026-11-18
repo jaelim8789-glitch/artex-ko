@@ -78,6 +78,17 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	return g.applyIntercept(ctx, ev)
 }
 
+// taskWriteApprovalGate holds a task-level write request after the global rules
+// ran. It is only reached when the rules pass did not already stop the call (the
+// judge-off / no-match path), so a global deny or a global ask keeps its exact
+// existing handling and a gated task never produces a second pending record.
+func (g *Guard) taskWriteApprovalGate(ctx context.Context, ev hook.Event) hook.Result {
+	if res, gated := g.applyWriteApproval(ctx, ev); gated {
+		return res
+	}
+	return hook.Result{}
+}
+
 // applyIntercept evaluates user-configured intercept rules against the tool call.
 // Both rules and the fallback judge receive the complete tool input.
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
@@ -94,7 +105,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		// or unwired, keep current behavior and allow.
 		d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
 		if !judged {
-			return hook.Result{}
+			return g.taskWriteApprovalGate(ctx, ev)
 		}
 		dec = d
 	}

@@ -6,7 +6,7 @@ import (
 )
 
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
-// Action: 'block'=拦截 'allow'=允许(白名单)；空视为 'block'。
+// Action: 'block'=拦截 'allow'=允许(白名单) 'ask'=等待人工审批(任务级写请求门)；空视为 'block'。
 type TaskInterceptRuleInput struct {
 	Enabled bool   `json:"enabled"`
 	Action  string `json:"action"`
@@ -64,10 +64,45 @@ func (s *AssetStore) TaskInterceptRulesSplit(taskID int64) (block, allow []Asset
 }
 
 func normalizeRuleAction(action string) string {
-	if action == "allow" {
-		return "allow"
+	switch action {
+	case "allow", "ask":
+		return action
 	}
 	return "block"
+}
+
+// seedTaskWriteApprovalRules inserts the task's write-method ask rule within the
+// task-creation transaction (mirrors insertTaskInterceptRules), so a task created
+// with task_approval_for_write can never be committed without its gate rule.
+func seedTaskWriteApprovalRules(tx *sql.Tx, taskID int64) error {
+	_, err := tx.Exec(`
+INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
+VALUES ($1, true, 'ask', 'fuzzy_url', $2, $3)
+ON CONFLICT (task_id, pattern) WHERE action='ask' DO NOTHING`,
+		taskID, writeMethodApprovalPattern, "task_approval_for_write: PUT/PATCH/DELETE는 사람 승인 후 실행")
+	return err
+}
+
+// TaskWriteApprovalRules returns a task's enabled ask rules in the asset-rule shape
+// the intercept matcher consumes. taskID <= 0 returns nothing.
+func (s *AssetStore) TaskWriteApprovalRules(taskID int64) ([]AssetInterceptRule, error) {
+	if taskID <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT `+taskInterceptRuleCols+` FROM task_intercept_rules WHERE task_id=$1 AND enabled AND action='ask' ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AssetInterceptRule
+	for rows.Next() {
+		r, err := scanTaskInterceptRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // CreateTaskInterceptRule inserts a rule under a task.
