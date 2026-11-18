@@ -30,26 +30,26 @@ import (
 // agent (planner/worker/main). Enabled=false leaves the web_search tool off.
 // Backend is "ddgs" (no key), "brave-free" (BraveKey required), "tavily"
 // (TavilyKey required), or "deepseek" (DeepSeek* required, filled from the
-// active LLM profile). It maps directly onto agentcore.Options.
+// active LLM profile). Other backends go through agentcore.Options.
 // Proxy is a dedicated egress proxy for the search request (http/https/socks5),
 // independent of the traffic-recording MITM proxy — set it when the search endpoint
 // is only reachable via a VPN/SOCKS proxy. Empty = direct.
 //
-// 注意 deepseek 后端与其它三个的性质不同：DeepSeek 没有可直接调用的搜索接口，
-// 搜索只存在于其 Anthropic 兼容 messages 接口内部(web_search_20250305 server
-// tool)，因此每次搜索会消耗一次模型调用，且搜索请求由 DeepSeek 服务端发出——
-// 不经过本机 Proxy，也不会进流量留痕。
+// deepseek 与其他三个不同：它借用当前激活 LLM 配置的 base URL/key，由
+// agent/deepseek_search.go 的 DeepSeek Tools REST 桥(api.deepseek.com/v1/tools/
+// search)提供 deepseek_search 工具，与配置的 chat format(openai/anthropic)无关，
+// 按成功检索计费；此时内置 web_search 不再挂上，两者互斥。搜索请求由本机发出，
+// 走 Proxy(若配置)。
 type WebSearchOpts struct {
 	Enabled   bool
 	Backend   string
 	BraveKey  string
 	TavilyKey string
 	Proxy     string
-	// DeepSeek* 来自当前激活的 LLM 配置(仅 anthropic 格式的 DeepSeek 官方端点)，
-	// 不单独配置，随 LLM 配置切换而变。
+	// DeepSeek* 来自当前激活的 LLM 配置，不单独配置，随 LLM 配置切换而变。
 	DeepSeekBaseURL string
 	DeepSeekAPIKey  string
-	DeepSeekModel   string
+	DeepSeekModel   string // 仅 SDK 内置 anthropic 格式搜索用；REST 桥不需要
 }
 
 type Worker struct {
@@ -586,9 +586,16 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
+	// web search: deepseek 后端由 REST 桥提供 deepseek_search；此时内置 web_search 关闭，
+	// 两个搜索工具绝不同时出现。其它后端仍走 SDK(agentcore.Options)自带的那一个。
+	searchTools, suppressSDKSearch := webSearchToolsFor(w.webSearch)
+	base = append(base, searchTools...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
+	if suppressSDKSearch {
+		tools = dropToolsByName(tools, "web_search")
+	}
 
 	// 意图是 worker 的【唯一职责、贯穿整个 run 的不变量】→ 连同启动指令、意图锚定的目标资产
 	// 原始数据一起放进 system prompt：system 每次 run 都重新拼一遍、绝不会被 compaction 压掉，
@@ -653,7 +660,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:       w.webSearch.Enabled,
+		EnableWebSearch:       w.webSearch.Enabled && !suppressSDKSearch,
 		WebSearchBackend:      w.webSearch.Backend,
 		BraveSearchAPIKey:     w.webSearch.BraveKey,
 		TavilySearchAPIKey:    w.webSearch.TavilyKey,

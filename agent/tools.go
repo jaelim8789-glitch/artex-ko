@@ -278,6 +278,26 @@ func (t *ToolSet) DropCoverageTools(tools []actool.CoreTool) []actool.CoreTool {
 	return out
 }
 
+// dropToolsByName removes every tool whose Name() is in names. Used to keep the
+// SDK's web_search off the list when the DeepSeek REST bridge owns search.
+func dropToolsByName(tools []actool.CoreTool, names ...string) []actool.CoreTool {
+	if len(names) == 0 {
+		return tools
+	}
+	drop := make(map[string]bool, len(names))
+	for _, n := range names {
+		drop[n] = true
+	}
+	out := tools[:0:0]
+	for _, tool := range tools {
+		if drop[tool.Name()] {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
 // Cross-task reuse: exported accessors returning the per-task tool logic bound to
 // THIS ToolSet's store. Host-side orchestration tools build a ToolSet for an
 // arbitrary task, then Call these — so cross-task reads/hint reuse the exact

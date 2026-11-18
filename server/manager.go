@@ -285,9 +285,11 @@ const (
 	settingOutputLanguage = "output_language"
 	// defaultWebSearchBackend is used when web search is on but no backend was picked.
 	defaultWebSearchBackend = "ddgs"
-	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
-	// key, so it only works on an anthropic-format profile pointed at DeepSeek.
-	deepSeekWebSearchBackend = "deepseek"
+	// deepSeekWebSearchBackend borrows the active LLM profile's base URL/key instead
+	// of its own. It drives the DeepSeek Tools REST bridge (api.deepseek.com/v1/
+	// tools/search), which is independent of the profile's chat format — unlike
+	// the SDK's message-embedded deepseek provider, which needs anthropic format.
+	deepSeekWebSearchBackend = agent.DeepSeekWebSearchBackend
 	// defaultWorkers is the concurrent work-agent count when the setting is unset.
 	defaultWorkers = 3
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
@@ -555,8 +557,9 @@ func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
-// key (each empty unless set), and the dedicated egress proxy (empty = direct).
+// backend ("ddgs" | "brave-free" | "tavily" | "deepseek"), the Brave API key, the
+// Tavily API key (each empty unless set), and the dedicated egress proxy (empty =
+// direct).
 func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -581,17 +584,19 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
 	if backend == deepSeekWebSearchBackend {
 		o.DeepSeekBaseURL, o.DeepSeekAPIKey, o.DeepSeekModel = m.deepSeekSearchCreds()
+		// The bridge needs a key, exactly like brave-free/tavily.
+		if strings.TrimSpace(o.DeepSeekAPIKey) == "" {
+			o.Enabled = false
+		}
 	}
 	return o
 }
 
 // deepSeekSearchCreds resolves the credentials the "deepseek" search backend
-// borrows from the active LLM profile (it has no key of its own). Whether that
-// profile can actually drive server-side search — DeepSeek exposes it only on
-// the Anthropic-format endpoint — is deliberately NOT validated here: the UI
-// states the requirement and the user decides. A profile that can't serve it
-// simply fails at search time (or at the settings page's 测试 button), which is
-// the same feedback every other backend gives for a bad key.
+// borrows from the active LLM profile (it has no key of its own). The backend
+// drives the DeepSeek Tools REST bridge (agent.DeepSeekWebSearchBackend), whose
+// endpoint is independent of the profile's chat format — only the key and the
+// proxy matter. Model is unused by the bridge.
 func (m *Manager) deepSeekSearchCreds() (baseURL, apiKey, model string) {
 	p, err := m.pg.ActiveProfile()
 	if err != nil || p == nil {
