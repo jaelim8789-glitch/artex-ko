@@ -103,7 +103,7 @@ func TestSourcemapExtractsAPIPathsAndMaps(t *testing.T) {
 }
 
 func TestCredentialSprayRefusesEmptyLists(t *testing.T) {
-	_, err := RunCredentialSpray(context.Background(), WebAttackOpts{}, CredentialOpts{Enabled: true}, "t", "/login", "POST", "u", "p", "", "", "")
+	_, err := RunCredentialSpray(context.Background(), WebAttackOpts{}, CredentialOpts{Enabled: true}, "t", "/login", "POST", "u", "p", "", "", "", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "후보") {
 		t.Fatalf("empty lists must be refused, got %v", err)
 	}
@@ -124,7 +124,7 @@ func TestCredentialSprayFindsHitAndRespectsDelay(t *testing.T) {
 	defer srv.Close()
 	out, err := RunCredentialSpray(context.Background(), WebAttackOpts{Timeout: 5 * time.Second},
 		CredentialOpts{Enabled: true, Usernames: "admin", Passwords: "bad,good", Delay: time.Second, MaxAttempts: 5},
-		srv.URL, "/login", "POST", "user", "pass", "", "application/x-www-form-urlencoded", "")
+		srv.URL, "/login", "POST", "user", "pass", "", "application/x-www-form-urlencoded", "", nil, nil)
 	if err != nil {
 		t.Fatalf("spray: %v", err)
 	}

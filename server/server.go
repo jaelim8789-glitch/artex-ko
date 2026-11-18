@@ -3490,23 +3490,24 @@ func (s *Server) settingsPayload() map[string]any {
 		"recon_dirbust_enabled":    s.m.pg.GetBool(settingReconDirbustEnabled, false),
 		"recon_dirbust_max":        s.reconDirbustMaxRequests(),
 		// nuclei 브리지 설정(설정 페이지 카드가 읽는다).
-		"nuclei_enabled":                   s.m.pg.GetBool(settingNucleiEnabled, false),
-		"nuclei_binary":                    nucleiSetting(s.m.pg, settingNucleiBinary),
-		"nuclei_templates":                 nucleiSetting(s.m.pg, settingNucleiTemplates),
-		"nuclei_timeout_seconds":           atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
-		"nuclei_rate_limit":                atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
-		"nuclei_severity":                  nucleiSetting(s.m.pg, settingNucleiSeverity),
-		"nuclei_max_targets":               atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
-		"nuclei_resolved_binary":           nucleiProbe(s.m.pg, settingNucleiBinary),
-		"web_attack_enabled":               s.m.pg.GetBool(settingWebAttackEnabled, true),
-		"web_attack_timeout_seconds":       atoiOr(nucleiSetting(s.m.pg, settingWebAttackTimeout), defaultWebAttackTimeoutSec),
-		"web_attack_insecure":              s.m.pg.GetBool(settingWebAttackInsecure, false),
-		"credential_attack_enabled":        s.m.pg.GetBool(settingCredentialEnabled, false),
-		"credential_attack_usernames":      nucleiSetting(s.m.pg, settingCredentialUsernames),
-		"credential_attack_passwords_set":  nucleiSetting(s.m.pg, settingCredentialPasswords) != "",
-		"credential_attack_delay_ms":       atoiOr(nucleiSetting(s.m.pg, settingCredentialDelayMS), defaultCredentialDelaySeconds*1000),
-		"credential_attack_max_attempts":   atoiOr(nucleiSetting(s.m.pg, settingCredentialMaxAttempts), defaultCredentialMaxAttempts),
-		"credential_attack_success_status": atoiOr(nucleiSetting(s.m.pg, settingCredentialSuccessCode), 200),
+		"nuclei_enabled":                     s.m.pg.GetBool(settingNucleiEnabled, false),
+		"nuclei_binary":                      nucleiSetting(s.m.pg, settingNucleiBinary),
+		"nuclei_templates":                   nucleiSetting(s.m.pg, settingNucleiTemplates),
+		"nuclei_timeout_seconds":             atoiOr(nucleiSetting(s.m.pg, settingNucleiTimeoutSec), defaultNucleiTimeoutSec),
+		"nuclei_rate_limit":                  atoiOr(nucleiSetting(s.m.pg, settingNucleiRateLimit), 0),
+		"nuclei_severity":                    nucleiSetting(s.m.pg, settingNucleiSeverity),
+		"nuclei_max_targets":                 atoiOr(nucleiSetting(s.m.pg, settingNucleiMaxTargets), defaultNucleiMaxTargets),
+		"nuclei_resolved_binary":             nucleiProbe(s.m.pg, settingNucleiBinary),
+		"web_attack_enabled":                 s.m.pg.GetBool(settingWebAttackEnabled, true),
+		"web_attack_timeout_seconds":         atoiOr(nucleiSetting(s.m.pg, settingWebAttackTimeout), defaultWebAttackTimeoutSec),
+		"web_attack_insecure":                s.m.pg.GetBool(settingWebAttackInsecure, false),
+		"credential_attack_enabled":          s.m.pg.GetBool(settingCredentialEnabled, false),
+		"credential_attack_usernames":        nucleiSetting(s.m.pg, settingCredentialUsernames),
+		"credential_attack_passwords_set":    nucleiSetting(s.m.pg, settingCredentialPasswords) != "",
+		"credential_attack_delay_ms":         atoiOr(nucleiSetting(s.m.pg, settingCredentialDelayMS), defaultCredentialDelaySeconds*1000),
+		"credential_attack_max_attempts":     atoiOr(nucleiSetting(s.m.pg, settingCredentialMaxAttempts), defaultCredentialMaxAttempts),
+		"credential_attack_success_status":   atoiOr(nucleiSetting(s.m.pg, settingCredentialSuccessCode), 200),
+		"credential_attack_accept_extracted": s.m.pg.GetBool(settingCredentialAcceptExtra, false),
 		// 태스크 기본 예산(무제한 실행 방지). 여기 값이 새 태스크의 기본이 된다.
 		"task_default_timeout_seconds":        atoiOr(nucleiSetting(s.m.pg, settingTaskTimeoutSeconds), db.DefaultTaskTimeoutSeconds),
 		"task_default_no_result_seconds":      atoiOr(nucleiSetting(s.m.pg, settingTaskNoResultSeconds), db.DefaultNoResultSeconds),
@@ -3630,6 +3631,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialDelayMS       *int    `json:"credential_attack_delay_ms"`
 		CredentialMaxAttempts   *int    `json:"credential_attack_max_attempts"`
 		CredentialSuccessStatus *int    `json:"credential_attack_success_status"`
+		CredentialAcceptExtra   *bool   `json:"credential_attack_accept_extracted"`
 		// 태스크 기본 예산: 새 태스크가 값을 안 주면 이 값이 적용된다(무제한 방지).
 		TaskDefaultTimeoutSeconds      *int  `json:"task_default_timeout_seconds"`
 		TaskDefaultNoResultSeconds     *int  `json:"task_default_no_result_seconds"`
@@ -3835,6 +3837,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.CredentialSuccessStatus != nil {
 		if err := s.m.pg.SetSetting(settingCredentialSuccessCode, strconv.Itoa(*req.CredentialSuccessStatus)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CredentialAcceptExtra != nil {
+		if err := s.m.pg.SetBool(settingCredentialAcceptExtra, *req.CredentialAcceptExtra); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

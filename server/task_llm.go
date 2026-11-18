@@ -503,6 +503,26 @@ func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, agent.Conf
 	return s.poolForBinding(*id, prov, cfg), cfg, true
 }
 
+// credentialExtractProvider resolves the model for credential_extract inside a
+// task: the task's active profile (or global fallback), read per call so a model
+// switch takes effect without rebuilding the agent. The output cap rides along.
+// A nil provider leaves the tool on the zero-token JSON path only.
+//
+// The credential_attack switch gates this too: with no operator candidate lists
+// the feature is off entirely, so extraction isn't offered either.
+func (s *Server) credentialExtractProvider(taskID string) func() (llm.Provider, int) {
+	return func() (llm.Provider, int) {
+		if s.credentialOpts() == nil {
+			return nil, 0
+		}
+		rt := &taskLLMRuntime{s: s, taskID: taskID, agentKey: "worker"}
+		if _, err := rt.current(); err != nil {
+			return nil, 0
+		}
+		return rt, rt.maxTokens()
+	}
+}
+
 // globalProvider returns the process-wide provider (persisted active profile or
 // environment config) — the last resort once a role has neither a binding nor a
 // task chain.
@@ -570,13 +590,14 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	wk.SetWebSearch(s.webSearchFor("worker"))
-	wk.SetConstraintInject(s.constraintInjectWorker)                   // 操作约束注入 worker(可配置,默认开)
-	wk.SetNuclei(s.nucleiOpts())                                       // nuclei_scan 外部扫描器桥(默认关;启用时目标限本任务资产)
-	wk.SetPortScan(s.portScanOpts())                                   // port_scan (기본 비활성, 동일 범위 검사)
-	wk.SetHTTPProbe(s.httpProbeOpts())                                 // http_probe (기본 비활성, 동일 범위 검사)
-	wk.SetWebAttack(s.webAttackOpts())                                 // jwt_attack / sourcemap_hunt (읽기 전용, 동일 범위 검사)
-	wk.SetCredentialAttack(s.credentialOpts())                         // credential_attack (기본 비활성, 운영자 후보 목록만)
-	wk.SetDetectionCheck(s.detectionCheckOpts(), s.detectionExchanges) // detection_check (기본 켜짐, 읽기 전용 로컬 매칭)
+	wk.SetConstraintInject(s.constraintInjectWorker)                               // 操作约束注入 worker(可配置,默认开)
+	wk.SetNuclei(s.nucleiOpts())                                                   // nuclei_scan 外部扫描器桥(默认关;启用时目标限本任务资产)
+	wk.SetPortScan(s.portScanOpts())                                               // port_scan (기본 비활성, 동일 범위 검사)
+	wk.SetHTTPProbe(s.httpProbeOpts())                                             // http_probe (기본 비활성, 동일 범위 검사)
+	wk.SetWebAttack(s.webAttackOpts())                                             // jwt_attack / sourcemap_hunt (읽기 전용, 동일 범위 검사)
+	wk.SetCredentialAttack(s.credentialOpts())                                     // credential_attack (기본 비활성, 운영자 후보 목록만)
+	wk.SetCredentialExtract(s.credentialOpts(), s.credentialExtractProvider(t.ID)) // credential_extract (원문→구조화 추출, 요청 전송 없음)
+	wk.SetDetectionCheck(s.detectionCheckOpts(), s.detectionExchanges)             // detection_check (기본 켜짐, 읽기 전용 로컬 매칭)
 	// Bash 범위 강제(기본 켜짐): 작업 자산 밖 호스트를 향한 Bash 명령은 실행 전 차단.
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	wk.SetScopeTargets(s.bashScopeTargets(taskID))

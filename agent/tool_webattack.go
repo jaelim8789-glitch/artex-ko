@@ -48,6 +48,10 @@ type CredentialOpts struct {
 	MaxAttempts int
 	// SuccessWhen marks a response body as a successful login (0 = 200).
 	SuccessWhen int
+	// AcceptExtracted lets the model add candidates extracted from in-scope raw
+	// data (credential_extract). Off by default: with it off the tool schema has
+	// no candidate fields at all, so the model still cannot name its own words.
+	AcceptExtracted bool
 }
 
 const (
@@ -59,6 +63,7 @@ const (
 	credentialDefaultGap  = 3 * time.Second
 	credentialMinGap      = 1 * time.Second
 	credentialRequestBody = 64 * 1024
+	credentialExtraMax    = 5
 )
 
 func webAttackClient(o WebAttackOpts) *http.Client {
@@ -296,13 +301,14 @@ func abbreviate(s string, n int) string {
 // ── sourcemap_hunt ──────────────────────────────────────────────────────────
 
 var (
-	jsSrcRe     = regexp.MustCompile(`(?i)(?:src|href)\s*=\s*["']([^"']+\.js(?:\?[^"']*)?)["']`)
-	nextChunkRe = regexp.MustCompile(`/_next/static/[^\s"'\\)]+\.js`)
-	apiPathRe   = regexp.MustCompile(`["'` + "`" + `](/api/[a-zA-Z0-9_./{}$:-]+)`)
-	srcMapRe    = regexp.MustCompile(`(?m)(?://[#@]\s*sourceMappingURL=([^\s]+)|["']sourceMappingURL["']\s*:\s*["']([^"']+)["'])`)
-	secretRe    = regexp.MustCompile(`(?i)(AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,}|AIza[0-9A-Za-z_\-]{35}|xox[baprs]-[0-9A-Za-z-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})`)
-	envRe       = regexp.MustCompile(`(?i)(NEXT_PUBLIC_[A-Z0-9_]+|VITE_[A-Z0-9_]+|REACT_APP_[A-Z0-9_]+)`)
-	urlRe       = regexp.MustCompile(`https?://[a-zA-Z0-9.-]+(?::\d+)?[/a-zA-Z0-9_?&=%.+-]*`)
+	jsSrcRe       = regexp.MustCompile(`(?i)(?:src|href)\s*=\s*["']([^"']+\.js(?:\?[^"']*)?)["']`)
+	nextChunkRe   = regexp.MustCompile(`/_next/static/[^\s"'\\)]+\.js`)
+	apiPathRe     = regexp.MustCompile(`["'` + "`" + `](/api/[a-zA-Z0-9_./{}$:-]+)`)
+	userInfoURLRe = regexp.MustCompile(`([a-z][a-z0-9+.-]*://)[^/\s:@]{1,64}:[^/\s@]{1,128}@`)
+	srcMapRe      = regexp.MustCompile(`(?m)(?://[#@]\s*sourceMappingURL=([^\s]+)|["']sourceMappingURL["']\s*:\s*["']([^"']+)["'])`)
+	secretRe      = regexp.MustCompile(`(?i)(AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,}|AIza[0-9A-Za-z_\-]{35}|xox[baprs]-[0-9A-Za-z-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})`)
+	envRe         = regexp.MustCompile(`(?i)(NEXT_PUBLIC_[A-Z0-9_]+|VITE_[A-Z0-9_]+|REACT_APP_[A-Z0-9_]+)`)
+	urlRe         = regexp.MustCompile(`https?://[a-zA-Z0-9.-]+(?::\d+)?[/a-zA-Z0-9_?&=%.+-]*`)
 )
 
 type sourcemapOutcome struct {
@@ -535,11 +541,13 @@ func splitCSV(s string, max int) []string {
 }
 
 // RunCredentialSpray tries exactly the configured user/pass pairs at a URL,
-// slowly. It refuses to run when either list is empty: the model never supplies
-// its own words, so the spray can't wander into a dictionary attack.
-func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts, target, loginURL, method, userField, passField, extraBody, contentType string, sessionCookie string) (credentialOutcome, error) {
-	users := splitCSV(co.Usernames, 10)
-	passes := splitCSV(co.Passwords, 10)
+// slowly. With no extracted extra candidates it refuses to run when either
+// configured list is empty: the model cannot invent its own words, so the spray
+// can't wander into a dictionary attack. Extras are only ever what the caller
+// already grounded against source text (see credentialGroundPairs).
+func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts, target, loginURL, method, userField, passField, extraBody, contentType string, sessionCookie string, extraUsers, extraPasses []string) (credentialOutcome, error) {
+	users := splitCSV(strings.Join(append(splitCSV(co.Usernames, 10), extraUsers...), ","), 10)
+	passes := splitCSV(strings.Join(append(splitCSV(co.Passwords, 10), extraPasses...), ","), 10)
 	if len(users) == 0 || len(passes) == 0 {
 		return credentialOutcome{}, fmt.Errorf("credential_attack: 서버 설정에 사용자/비밀번호 후보가 없습니다(운영자만 설정 가능). 모델이 직접 목록을 지정할 수 없습니다")
 	}
@@ -626,7 +634,7 @@ func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts,
 			if sessionCookie != "" {
 				req.Header.Set("Cookie", sessionCookie)
 			}
-			res := credentialResult{Username: u, Password: p}
+			res := credentialResult{Username: credentialUsernameMask(u), Password: maskCredentialValue(p)}
 			started := time.Now()
 			resp, perr := c.Do(req)
 			last = started
@@ -650,13 +658,45 @@ func RunCredentialSpray(ctx context.Context, o WebAttackOpts, co CredentialOpts,
 			out.Attempts++
 			out.Results = append(out.Results, res)
 			if res.Hit {
-				out.Conclusion = fmt.Sprintf("로그인 성공 후보: %s / %s (status=%d)", u, p, success)
+				out.Conclusion = fmt.Sprintf("로그인 성공 후보: %s / %s (status=%d)", credentialUsernameMask(u), maskCredentialValue(p), success)
 				return out, nil
 			}
 		}
 	}
 	out.Conclusion = fmt.Sprintf("%d회 시도, 성공 신호 없음", out.Attempts)
 	return out, nil
+}
+
+// credentialGroundPairs 는 모델이 넘긴 추가 후보 중 원문에 실제로 있는 값만
+// 남깁니다(환각 거부). 묶음 검증은 비밀번호/토큰이 하나는 있어야 하므로, 값
+// 하나를 검사할 때는 그 값을 비밀번호 자리에 넣어 대조합니다. rejected 는 버린
+// 후보 수입니다.
+func credentialGroundPairs(raw string, users, passes []string) ([]string, []string, int) {
+	rejected := 0
+	grounded := func(v string) bool {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return false
+		}
+		out, _, err := ValidateCredentialAccounts(raw, []CredentialAccount{{Password: v}}, credentialExtraMax)
+		return err == nil && len(out) == 1
+	}
+	var outUsers, outPasses []string
+	for _, u := range users {
+		if grounded(u) {
+			outUsers = append(outUsers, strings.TrimSpace(u))
+		} else {
+			rejected++
+		}
+	}
+	for _, p := range passes {
+		if grounded(p) {
+			outPasses = append(outPasses, strings.TrimSpace(p))
+		} else {
+			rejected++
+		}
+	}
+	return outUsers, outPasses, rejected
 }
 
 // ── tool scaffolding ────────────────────────────────────────────────────────
@@ -777,16 +817,25 @@ func ScaffoldCredentialTool(o WebAttackOpts, co CredentialOpts, sessionTargets f
 		},
 		"required": []any{"target", "login_url", "user_field", "pass_field"},
 	}
+	if co.AcceptExtracted {
+		props := schema["properties"].(map[string]any)
+		props["usernames"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "추출한 계정 후보(최대 5). raw 에 실제로 있는 값만 채택됩니다."}
+		props["passwords"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "추출한 비밀번호 후보(최대 5). raw 에 실제로 있는 값만 채택됩니다."}
+		props["raw"] = map[string]any{"type": "string", "description": "위 후보가 나온 원문(대조용, 최대 32KB). 없거나 원문에 없으면 버립니다."}
+	}
 	run := func(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 		var a struct {
-			Target        string `json:"target"`
-			LoginURL      string `json:"login_url"`
-			Method        string `json:"method"`
-			UserField     string `json:"user_field"`
-			PassField     string `json:"pass_field"`
-			ExtraBody     string `json:"extra_body"`
-			ContentType   string `json:"content_type"`
-			SessionCookie string `json:"session_cookie"`
+			Target        string   `json:"target"`
+			LoginURL      string   `json:"login_url"`
+			Method        string   `json:"method"`
+			UserField     string   `json:"user_field"`
+			PassField     string   `json:"pass_field"`
+			ExtraBody     string   `json:"extra_body"`
+			ContentType   string   `json:"content_type"`
+			SessionCookie string   `json:"session_cookie"`
+			Usernames     []string `json:"usernames"`
+			Passwords     []string `json:"passwords"`
+			Raw           string   `json:"raw"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Text("credential_attack: 인자를 해석할 수 없습니다: " + err.Error()), nil
@@ -797,7 +846,21 @@ func ScaffoldCredentialTool(o WebAttackOpts, co CredentialOpts, sessionTargets f
 		if d := webAttackAllow(sessionTargets, []string{a.Target, a.LoginURL}); len(d) > 0 {
 			return actool.Text("credential_attack: 작업 범위 밖 대상: " + strings.Join(d, ", ")), nil
 		}
-		res, err := RunCredentialSpray(ctx, o, co, a.Target, a.LoginURL, a.Method, a.UserField, a.PassField, a.ExtraBody, a.ContentType, a.SessionCookie)
+		// 추가 후보는 운영자가 허용했을 때만 받습니다. 원문을 주면 같은 검증
+		// (원문 대조, 환각 거부)을 통과한 값만 후보가 됩니다. 모델이 임의로
+		// 만든 값은 원문에 없으므로 여기서 전부 걸러집니다.
+		var extraUsers, extraPasses []string
+		if co.AcceptExtracted && (len(a.Usernames) > 0 || len(a.Passwords) > 0) {
+			if len(a.Usernames) > credentialExtraMax || len(a.Passwords) > credentialExtraMax || len(a.Raw) > credentialRawMaxBytes {
+				return actool.Text("credential_attack: 추가 후보가 상한을 넘습니다"), nil
+			}
+			var rejected int
+			extraUsers, extraPasses, rejected = credentialGroundPairs(a.Raw, a.Usernames, a.Passwords)
+			if len(extraUsers) == 0 && len(extraPasses) == 0 {
+				return actool.Text(fmt.Sprintf("credential_attack: 추가 후보 %d건이 모두 원문에 없어 버렸습니다(환각 거부). 운영자 후보만으로 시도하려면 후보 필드를 빼고 다시 호출하십시오", rejected)), nil
+			}
+		}
+		res, err := RunCredentialSpray(ctx, o, co, a.Target, a.LoginURL, a.Method, a.UserField, a.PassField, a.ExtraBody, a.ContentType, a.SessionCookie, extraUsers, extraPasses)
 		if err != nil {
 			return actool.Text("credential_attack: " + err.Error()), nil
 		}
@@ -806,7 +869,7 @@ func ScaffoldCredentialTool(o WebAttackOpts, co CredentialOpts, sessionTargets f
 	}
 	return actool.Build(actool.Spec{
 		Name:        "credential_attack",
-		Description: "저속 자격증명 스프레이. 사용자/비밀번호 후보는 운영자가 서버 설정에 등록한 것만 사용하며(모델 지정 불가), 시도 간 최소 지연과 호출당 상한이 강제됩니다. 잠금 위험 때문에 기본 비활성.",
+		Description: "저속 자격증명 스프레이. 사용자/비밀번호 후보는 운영자가 서버 설정에 등록한 것만 사용하며(모델이 임의로 만들 수 없음), 시도 간 최소 지연과 호출당 상한이 강제됩니다. 잠금 위험 때문에 기본 비활성.",
 		Schema:      schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 			return permission.Allowed()

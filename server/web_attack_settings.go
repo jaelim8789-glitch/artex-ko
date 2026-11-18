@@ -25,6 +25,7 @@ const (
 	settingCredentialDelayMS      = "credential_attack_delay_ms"
 	settingCredentialMaxAttempts  = "credential_attack_max_attempts"
 	settingCredentialSuccessCode  = "credential_attack_success_status"
+	settingCredentialAcceptExtra  = "credential_attack_accept_extracted"
 	defaultWebAttackTimeoutSec    = 15
 	defaultCredentialDelaySeconds = 3
 	defaultCredentialMaxAttempts  = 10
@@ -100,5 +101,8 @@ func credentialOptsFromPG(pg *db.DB) *agent.CredentialOpts {
 		Delay:       time.Duration(delayMS) * time.Millisecond,
 		MaxAttempts: maxAttempts,
 		SuccessWhen: success,
+		// 원문에서 뽑은 후보를 credential_attack 의 추가 후보로 받을지(기본 끔).
+		// 끄면 도구 스키마에 후보 필드가 아예 없다.
+		AcceptExtracted: pg.GetBool(settingCredentialAcceptExtra, false),
 	}
 }

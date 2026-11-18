@@ -96,6 +96,10 @@ type Worker struct {
 	// because it is the only one that can lock real accounts.
 	webAttack  *WebAttackOpts
 	credential *CredentialOpts
+	// credentialProv resolves the model used by credential_extract (structured
+	// extraction from raw text the model already holds). nil = the tool then
+	// only has the zero-token JSON path.
+	credentialProv func() (llm.Provider, int)
 	// detection / detectionResolve are the detection_check tool and its traffic
 	// source (nil = the tool is not offered).
 	detection        *DetectionCheckOpts
@@ -234,6 +238,13 @@ func (w *Worker) SetWebAttack(o *WebAttackOpts) { w.webAttack = o }
 
 // SetCredentialAttack wires credential_attack (nil = tool unavailable).
 func (w *Worker) SetCredentialAttack(o *CredentialOpts) { w.credential = o }
+
+// SetCredentialExtract wires credential_extract and the provider it may call for
+// structured extraction (nil = JSON rules path only). The tool never sends a
+// request; it only parses raw text the model already has.
+func (w *Worker) SetCredentialExtract(o *CredentialOpts, prov func() (llm.Provider, int)) {
+	w.credential, w.credentialProv = o, prov
+}
 
 // SetDetectionCheck wires the detection_check tool (nil = tool unavailable):
 // the task's recorded traffic is evaluated against the local detections corpus.
@@ -579,13 +590,16 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if scanAllow != nil && w.webAttack != nil && w.webAttack.Enabled {
 		base = append(base, ScaffoldJWTTool(*w.webAttack, scanAllow), ScaffoldSourcemapTool(*w.webAttack, scanAllow), ScaffoldAuthSessionTool(*w.webAttack, scanAllow))
 	}
-	// credential_attack: opt-in, operator-supplied candidate lists only.
+	// credential_attack / credential_extract: opt-in, operator-supplied candidate
+	// lists only. credential_extract itself never sends anything (it parses raw
+	// text the model already has); using its output in a spray is a separate,
+	// model-chosen credential_attack call.
 	if scanAllow != nil && w.credential != nil && w.credential.Enabled {
 		wa := WebAttackOpts{}
 		if w.webAttack != nil {
 			wa = *w.webAttack
 		}
-		base = append(base, ScaffoldCredentialTool(wa, *w.credential, scanAllow))
+		base = append(base, ScaffoldCredentialTool(wa, *w.credential, scanAllow), ScaffoldCredentialExtractTool(w.credentialProv))
 	}
 	// detection_check: read-only, local matching against detections/. It needs no
 	// allow-list — it never sends anything, only replays recorded exchanges.
