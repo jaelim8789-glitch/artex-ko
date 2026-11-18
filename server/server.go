@@ -328,6 +328,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg)  // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)           // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.applyTaskBudgetDefaults() // 무제한 실행 방지 기본값(태스크 데드라인/무성과 중단)
+		s.guardLLMProvider()        // 부팅 시 LLM 프로바이더 무결성 강제(오염/오설정으로 엔진 정지 방지)
+		s.archiveStaleTasksOnBoot() // 끝난 지 오래된 태스크 아카이브(재시작 시 부활해 토큰 소모 방지)
 		s.seedOrchestrationTools()  // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
