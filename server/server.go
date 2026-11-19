@@ -328,6 +328,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg)  // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)           // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.applyTaskBudgetDefaults() // 무제한 실행 방지 기본값(태스크 데드라인/무성과 중단)
+		s.wireFindingCrossCheck()   // 대조 모델 provider 배선(설정 off면 호출되지 않음)
 		s.guardLLMProvider()        // 부팅 시 LLM 프로바이더 무결성 강제(오염/오설정으로 엔진 정지 방지)
 		s.archiveStaleTasksOnBoot() // 끝난 지 오래된 태스크 아카이브(재시작 시 부활해 토큰 소모 방지)
 		s.seedOrchestrationTools()  // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
@@ -3459,18 +3460,19 @@ func (s *Server) settingsPayload() map[string]any {
 		// report_finding 결정론 재확인(기본 켜짐). finding 단위로 매번 읽어 즉시 적용된다.
 		"finding_verify_enabled": s.m.pg.GetBool(settingFindingVerify, true),
 		// failed 2회 연속 → false_positive 자동 전환(기본 꺼짐). finding 마다 읽어 즉시 적용.
-		"finding_verify_auto_fp":   s.m.pg.GetBool(settingFindingAutoFP, false),
-		"llm_record":               s.m.LLMRecordEnabled(),
-		"web_search_enabled":       on,
-		"web_search_backend":       backend,
-		"brave_key_set":            strings.TrimSpace(braveKey) != "",
-		"tavily_key_set":           strings.TrimSpace(tavilyKey) != "",
-		"web_search_proxy":         proxy,                       // 独立出口代理(http/https/socks5)，空=直连
-		"global_proxy":             s.m.GlobalProxy(),           // 全局出口代理(http/https/socks5)，所有目标流量走它，空=直连
-		"python_interpreter":       strings.TrimSpace(pyStored), // 用户/自动设的值(空=用运行时检测)
-		"workers":                  s.m.Workers(),               // 并发工作 agent 数(默认3)；对之后启动的任务生效
-		"task_concurrency_enabled": concOn,                      // 任务并发上限开关(默认关)
-		"task_concurrency_limit":   concLimit,                   // 同时运行任务上限(开启后默认5)
+		"finding_verify_auto_fp":      s.m.pg.GetBool(settingFindingAutoFP, false),
+		"finding_cross_check_enabled": s.m.pg.GetBool(settingFindingCrossCheck, false),
+		"llm_record":                  s.m.LLMRecordEnabled(),
+		"web_search_enabled":          on,
+		"web_search_backend":          backend,
+		"brave_key_set":               strings.TrimSpace(braveKey) != "",
+		"tavily_key_set":              strings.TrimSpace(tavilyKey) != "",
+		"web_search_proxy":            proxy,                       // 独立出口代理(http/https/socks5)，空=直连
+		"global_proxy":                s.m.GlobalProxy(),           // 全局出口代理(http/https/socks5)，所有目标流量走它，空=直连
+		"python_interpreter":          strings.TrimSpace(pyStored), // 用户/自动设的值(空=用运行时检测)
+		"workers":                     s.m.Workers(),               // 并发工作 agent 数(默认3)；对之后启动的任务生效
+		"task_concurrency_enabled":    concOn,                      // 任务并发上限开关(默认关)
+		"task_concurrency_limit":      concLimit,                   // 同时运行任务上限(开启后默认5)
 		// LLM 轮询(故障转移)。默认关；开启后走全局激活配置的 agent 在当前配置不可用时
 		// 自动切到下一个配置。bind_fallback 仅在轮询开启时有意义(默认关)。
 		"llm_pool_enabled":       s.m.LLMPoolEnabled(),
@@ -3597,8 +3599,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// report_finding 결정론 재확인 스위치(기본 켜짐). finding 마다 읽으므로 즉시 적용.
 		FindingVerify *bool `json:"finding_verify_enabled"`
 		// failed 2회 연속 → false_positive 자동 전환(기본 꺼짐). finding 마다 읽어 즉시 적용.
-		FindingAutoFP *bool `json:"finding_verify_auto_fp"`
-		LLMRecord     *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
+		FindingAutoFP     *bool `json:"finding_verify_auto_fp"`
+		FindingCrossCheck *bool `json:"finding_cross_check_enabled"`
+		LLMRecord         *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled *bool   `json:"web_search_enabled"`
@@ -4049,6 +4052,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FindingAutoFP != nil {
 		if err := s.m.pg.SetBool(settingFindingAutoFP, *req.FindingAutoFP); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingCrossCheck != nil {
+		if err := s.m.pg.SetBool(settingFindingCrossCheck, *req.FindingCrossCheck); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

@@ -214,6 +214,16 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	agent.FindingVerificationEnabled = func() bool { return pg.GetBool(settingFindingVerify, true) }
 	// failed 2회 연속 → false_positive 자동 전환. 기본 꺼짐(기동 시 읽기에도 같은 기본값 사용).
 	agent.FindingAutoFalsePositiveEnabled = func() bool { return pg.GetBool(settingFindingAutoFP, false) }
+	// Cross-model finding check (idea C). Off by default: it doubles the per-finding
+	// cost, and it can only run when a second, differently-modelled profile exists.
+	agent.FindingCrossCheckEnabled = func() bool { return pg.GetBool(settingFindingCrossCheck, false) }
+	agent.FindingCrossCheckReviewer = func() (db.CrossCheckProfile, bool) {
+		p, ok, err := pg.PickCrossCheckProfile()
+		if err != nil || !ok || p == nil {
+			return db.CrossCheckProfile{}, false
+		}
+		return *p, true
+	}
 	// Seed the built-in domain tools (first-insert only; DO NOTHING preserves edits).
 	// No startup prune: rows we didn't seed are left alone so future user-defined
 	// custom tools (system=false, added via the UI) survive restarts.

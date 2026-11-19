@@ -261,12 +261,13 @@ const (
 	settingFindingVerify = "finding_verify_enabled"
 	// settingFindingAutoFP 는 결정론 재확인이 failed 로 연속 2회 떨어지면 그 finding 의
 	// status 를 false_positive 로 자동 전환하는 스위치다(기본 꺼짐 — 운영자가 켜야 동작).
-	settingFindingAutoFP    = "finding_verify_auto_fp"
-	settingWebSearchOn      = "web_search_enabled"
-	settingWebSearchBackend = "web_search_backend"
-	settingBraveKey         = "brave_search_api_key"
-	settingTavilyKey        = "tavily_search_api_key"
-	settingWebSearchProxy   = "web_search_proxy"
+	settingFindingAutoFP     = "finding_verify_auto_fp"
+	settingFindingCrossCheck = "finding_cross_check_enabled"
+	settingWebSearchOn       = "web_search_enabled"
+	settingWebSearchBackend  = "web_search_backend"
+	settingBraveKey          = "brave_search_api_key"
+	settingTavilyKey         = "tavily_search_api_key"
+	settingWebSearchProxy    = "web_search_proxy"
 	// settingGlobalProxy is the global egress proxy for all target traffic
 	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
 	// only routes the search backend) and the per-profile LLM proxy.
