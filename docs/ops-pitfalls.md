@@ -1,6 +1,41 @@
-# ARTEX 운영 함정 — 우리가 실측으로 찾은 것 (2026-11-18)
+# ARTEX 운영 함정 — 우리가 실측으로 찾은 것 (2026-11-18, 11-19 갱신)
 
 공식 문서·GitHub 이슈에 없는 것만 모았다. 모두 실제 사고/측정에서 나온 내용이다.
+
+## 0. 2026-11-19 추가 — 도구가 "있는데 안 불리는" 3가지 원인
+
+### 0-1. 프롬프트 블록이 엉뚱한 조건에 묶여 있으면 도구가 조용히 사라진다
+- `worker.go` 의 auth_session 안내가 **`if sourcemap` 블록 안**에 있었다.
+- sourcemap 도구가 꺼지면 도구는 등록되는데 **안내만** 사라져 모델이 그 도구의 존재를 모른다.
+- 실측: #690 이전까지 `auth_session` **0회**. 수정 후 **1회 호출 + auth_gained=true**.
+- 교훈: 프롬프트 블록 조건은 **도구 등록 조건과 1:1로 맞춰라**. 테스트로 고정할 것.
+
+### 0-2. 전역 스위치가 켜져 있어도 에이전트별 플래그가 끄면 도구가 없다
+- `web_search_enabled=true` 인데 `agents` 테이블의 `worker`/`planner` `web_search=false` 였다.
+- `server.go:522 webSearchFor()` 가 **에이전트별 플래그로 도구를 제거**한다.
+- 실측: #692 이전 `deepseek_search` 0회(모델이 "tool not available" 이라고 직접 말함). 플래그를 켜자 **12회 호출**.
+- 확인:
+  ```
+  docker exec artex-pg psql -U artex -d artex -c "SELECT key,web_search FROM agents WHERE key IN ('worker','planner','mainagent')"
+  ```
+- 참고: `deepseek_search` 는 **활성 프로필의 api_key 를 빌려 쓴다**(자체 키 없음).
+
+### 0-3. 레이어를 다 만들어도 **배선**이 없으면 아무 일도 안 한다
+- 대조 검증(C): db·agent 레이어 완성 → 컴파일 OK → 설정 키도 있음 → **그런데 모델 호출 0회**.
+- 원인: 서버가 `agent.FindingCrossCheckReviewer`/`Provider` 훅을 **설치하지 않았다**.
+- 조치: `server/finding_crosscheck_wire.go` + 배선 테스트.
+- 교훈: **훅/전역 변수로 연결하는 기능은 "배선 테스트"를 반드시 남겨라.** 없으면 완료로 착각한다.
+
+## 0-4. 태스크를 DB에 직접 만들 때 (API 인증 없이)
+- **intent 없이 만들면 즉시 `done`** — 엔진이 "목표 달성"으로 오판한다(#689 실패 사례).
+  `CreateTaskWithOptions(...)` + `store.AddIntent(...)` 를 **함께** 해야 한다.
+- **엔진은 시작 시 태스크 목록을 고정**한다. DB에 넣어도 **재시작 전에는 집어가지 않는다**.
+- 안전장치를 반드시 걸 것: `MaxInputTokens`(예: 6~8M), `TimeoutSeconds=900`, `NoResultSeconds=300`.
+
+## 0-5. Docker 가 죽으면 `artex.exe` 를 반드시 종료하라
+- Docker Desktop 이 내려간 상태에서 `artex.exe` 를 켜두면 **재연결 실패 로그를 무한히 쌓는다**
+  (실측: 13시간 동안 3.3만 줄).
+- 복구 순서: `Docker Desktop.exe` 실행 → `docker ps` 확인 → **Juice Shop 은 자동 복구 안 됨**(`docker start artex-juice`) → 엔진 재기동.
 
 ## 1. `tool_http_probe_enabled` 는 기본 OFF 이고 API 로 켤 수 없었다
 - `http_probe`/`port_scan` 은 운영자가 켜야 노출되는 브리지 도구다.

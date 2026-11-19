@@ -17,6 +17,7 @@
 | **합계** | **10** | **10** | **0** | **0** |
 
 > 2026-11-19: **원장 10개 전부 완료.** 실측 확인: B1(auth_session 1회·auth_gained=true), B5(deepseek_search 12회·CVE fact).
+> 아래 **E(다음 업그레이드)** 는 이번에 코드가 됐지만 실측이 막힌 3건 + 보류 1건이다.
 
 ---
 
@@ -120,6 +121,40 @@
   - [x] 맥락(이전 fact) 유지 여부 검증 — transcript 키가 intent id 로 고정 + `继续执行。` 재개 이력 실측(`data/transcripts/exp313-worker-i2397.jsonl`). reopen 은 intent state 만 바꾸고 fact 노드/edge 미변경.
   - [x] 미흡하면 blocked/exhausted 만 재개하는 경로 추가 — `resume` 은 blocked+exhausted, **stopped 는 제외**(사람이 누른 정지). `TestTaskResume*` 4/4 PASS
 - 한계: 엔진이 실제로 이어서 실행하는지는 실태스크 기동(과금) 필요 — **미검증**. admitTask 승인 경로까지만 확인.
+
+---
+
+## E. 다음 업그레이드 (2026-11-19 인계)
+
+> 원장 A·B·C 는 전부 ✅. 아래는 **이번에 코드는 됐지만 실측이 막힌 것**과 **남은 신기능**이다.
+> 상세: `docs/upgrade-completion-20261119.md`
+
+### E1. B5 nuclei PoC 실제 실행 — ⬜ 미실측
+- 소요: 30분 / 위험: 낮음
+- `nuclei_scan` 에 `tags`/`template_id` 파라미터와 argv 주입 방지(`safeTagList`/`safeTemplateID`)는 구현됨.
+- **미실측 이유**: 당시 컨테이너 미기동. 호스트 `nuclei.exe v3.11.1` 로 argv 수용만 확인.
+- DoD:
+  - [ ] Juice Shop 태스크에서 `deepseek_search` 로 CVE 후보를 얻은 뒤 `nuclei_scan` 이 **tags/template_id 를 붙여** 호출되는지 `activity` 로 확인
+  - [ ] 컨테이너 안에 nuclei 바이너리가 있는지 확인(없으면 이미지에 추가 필요)
+
+### E2. C 대조 모델 실제 호출 — ⬜ 실측 불가
+- 소요: 30분 / 위험: 낮음
+- 배선 완료(`server/finding_crosscheck_wire.go`) + 테스트 2/2 PASS. `/api/settings` 에 `finding_cross_check_enabled` 노출.
+- **막힌 이유**: DB에 **활성 프로필과 다른 모델**의 프로필이 없다(`deepseek-v4-pro` 는 키 삭제됨).
+- DoD:
+  - [ ] 키가 있는 두 번째 모델 프로필 추가(모델명이 활성과 달라야 함)
+  - [ ] `finding_cross_check_enabled=true` 후 finding 1건에서 리뷰어 호출이 일어나는지 확인
+
+### E3. 자격증명 → 스프레이 자동 연결 — ⬜ 미구현
+- 소요: 1시간 / 위험: 중
+- `task_credentials` 저장소 + 플래너 주입(`credentialRoundBlock`)까지 완료.
+- 남은 것: `credential_attack` 이 이 목록을 읽어 쓰는 경로, 그리고 시도 후 `MarkCredentialAttempted` 호출.
+- DoD:
+  - [ ] `credential_attack` 이 `task_credentials` 의 미시도 항목만 사용
+  - [ ] 시도 후 `attempted_at` 기록 → 다음 라운드에서 건너뜀
+
+### E4. 원장에 없는 제안서 항목 — ⏸ 보류
+- 레이스 컨디션 도구: 결제/쿠폰류 한정·중복 거래 위험. 사용자 판단으로 **보류 유지**.
 
 ---
 
