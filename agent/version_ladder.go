@@ -90,8 +90,9 @@ func renderVersionLadder(hints []VersionHint) string {
 	b.WriteString("순서대로 진행한다：\n")
 	b.WriteString("1) 위 버전을 fact(confidence=confirmed)로 기록한다 — 근거는 실제 응답 헤더/배너 원문이어야 한다.\n")
 	b.WriteString("2) deepseek_search 로 \"<제품> <버전> CVE\" 를 검색해 **실재하는** CVE 후보를 얻는다. 검색 결과에 없는 번호는 쓰지 않는다.\n")
-	b.WriteString("3) 후보를 fact(confidence=inferred)로 남기고, nuclei 태그 스캔(nuclei_scan) 또는 수동 검증 의도를 발급한다.\n")
-	b.WriteString("4) PoC 는 **범위 안 URL 에 실제 요청**으로만 확정한다. 버전이 취약 범위에 있다는 사실만으로 finding 을 내지 않는다.")
+	b.WriteString("3) 후보를 fact(confidence=inferred)로 남긴다.\n")
+	b.WriteString("4) CVE 후보를 얻었으면 **반드시 nuclei_scan 을 실제로 실행**해 검증한다. template_id=CVE-<연도>-<번호> 를 지정하고, 템플릿 id 를 모르면 tags 에 제품/기술 태그(예: apache)를 지정한다. 검색만 하고 끝내지 마라 — 검증 실행 없이 후보를 finding 으로 올리지 않는다.\n")
+	b.WriteString("5) PoC 는 **범위 안 URL 에 실제 요청**으로만 확정한다. 버전이 취약 범위에 있다는 사실만으로 finding 을 내지 않는다.")
 	return b.String()
 }
 

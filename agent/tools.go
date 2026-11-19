@@ -1423,6 +1423,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			fv := t.findingVerifier(recorded, input).verifyAndSave(ctx, input)
 			verification = &fv
 		}
+		// Cross-check with a different model: same rule — a field on top of the
+		// report, one call per finding, off unless the operator turns it on.
+		var crossCheck *FindingVerification
+		if t.ts != nil && findingCrossCheckEnabled() {
+			crossCheck = t.crossCheckFinding(ctx, recorded, input)
+		}
 		// Keep the first line's node-ID contract for existing reporter triggers.
 		for i := range recorded.Traffic.Bindings {
 			recorded.Traffic.Bindings[i].Snapshot.ReqHead = ""
@@ -1433,9 +1439,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			EvidenceStatus string               `json:"evidence_status"`
 			EvidenceNote   string               `json:"evidence_note,omitempty"`
 			Verification   *FindingVerification `json:"verification,omitempty"`
-		}{RecordedFinding: recorded, EvidenceStatus: "bound", Verification: verification}
+			CrossCheck     *FindingVerification `json:"cross_check,omitempty"`
+		}{RecordedFinding: recorded, EvidenceStatus: "bound", Verification: verification, CrossCheck: crossCheck}
 		if verification != nil && verification.Verdict == FindingFailed {
 			result.EvidenceNote = "漏洞已保存。平台确定性复核与 evidence 不一致（见 verification）：不要重复上报同一漏洞，先用工具重新核实现状再决定补充证据。"
+		}
+		if crossCheck != nil && crossCheck.Verdict == db.CrossCheckVerdictRefuted {
+			result.EvidenceNote = "漏洞已保存。另一模型交叉复核的结论见 cross_check：不要重复上报同一漏洞，先用工具重新核实证据。"
 		}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"

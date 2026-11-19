@@ -80,3 +80,12 @@ func TestRenderVersionLadderNamesTheLadder(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderVersionLadderRequiresVerificationRun(t *testing.T) {
+	block := renderVersionLadder([]VersionHint{{Product: "apache", Version: "2.4.49"}})
+	for _, want := range []string{"template_id", "tags", "반드시 nuclei_scan 을 실제로 실행"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("ladder missing verification step %q:\n%s", want, block)
+		}
+	}
+}

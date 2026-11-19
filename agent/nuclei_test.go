@@ -75,3 +75,54 @@ func TestScaffoldNucleiToolDeniesOutOfScope(t *testing.T) {
 		t.Fatalf("expected a scope error, got %+v", res)
 	}
 }
+
+func TestSafeTagList(t *testing.T) {
+	got, err := safeTagList(" Apache, nginx ,,")
+	if err != nil || got != "apache,nginx" {
+		t.Fatalf("safeTagList = %q, %v; want apache,nginx", got, err)
+	}
+	for _, bad := range []string{"-t", "apache critical", "cve;id", "$(id)", "a/b"} {
+		if _, err := safeTagList(bad); err == nil {
+			t.Errorf("safeTagList accepted %q", bad)
+		}
+	}
+}
+
+func TestSafeTemplateID(t *testing.T) {
+	for _, ok := range []string{"CVE-2017-5638", "CVE-2021-44228", "apache-detect"} {
+		if got, err := safeTemplateID(ok); err != nil || got != ok {
+			t.Errorf("safeTemplateID(%q) = %q, %v", ok, got, err)
+		}
+	}
+	for _, bad := range []string{"--template-url", "CVE-2017-5638 x", "-id", "a;b", "../x"} {
+		if _, err := safeTemplateID(bad); err == nil {
+			t.Errorf("safeTemplateID accepted %q", bad)
+		}
+	}
+}
+
+// TestScaffoldNucleiToolRejectsBadTagAndTemplateID proves the new -tags / -id
+// values are shape-checked before nuclei is ever spawned.
+func TestScaffoldNucleiToolRejectsBadTagAndTemplateID(t *testing.T) {
+	tool := ScaffoldNucleiTool(NucleiOpts{Enabled: true, Binary: "definitely-not-nuclei"},
+		func() []string { return []string{"example.com"} })
+	cases := []struct{ name, body, want string }{
+		{"tag", `{"targets":["example.com"],"tags":"-severity"}`, "nuclei 태그"},
+		{"template_id", `{"targets":["example.com"],"template_id":"--template-url"}`, "template_id"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := tool.Call(context.Background(), []byte(c.body), &actool.ToolContext{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			text := ""
+			for _, p := range res.Content {
+				text += p.Text
+			}
+			if !strings.Contains(text, c.want) {
+				t.Fatalf("expected %q refusal, got %+v", c.want, res)
+			}
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -285,6 +286,52 @@ func normalizeTargets(in []string, max int) []string {
 	return out
 }
 
+// reNucleiTag is a single nuclei tag: lowercase alphanumerics, '-', '_' or '.'.
+var reNucleiTag = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+
+// reNucleiTemplateID is a nuclei template id such as "CVE-2017-5638" or
+// "apache-detect". A leading '-' would turn the value into a flag, so it is
+// refused before it can reach the argv.
+var reNucleiTemplateID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// maxNucleiTags bounds how many tags one call may carry.
+const maxNucleiTags = 12
+
+// safeTagList validates a comma-separated tag filter and returns it normalized.
+func safeTagList(in string) (string, error) {
+	in = strings.TrimSpace(in)
+	if in == "" {
+		return "", nil
+	}
+	var out []string
+	for _, raw := range strings.Split(in, ",") {
+		t := strings.ToLower(strings.TrimSpace(raw))
+		if t == "" {
+			continue
+		}
+		if !reNucleiTag.MatchString(t) {
+			return "", fmt.Errorf("허용되지 않는 nuclei 태그입니다: %q", t)
+		}
+		out = append(out, t)
+		if len(out) >= maxNucleiTags {
+			break
+		}
+	}
+	return strings.Join(out, ","), nil
+}
+
+// safeTemplateID validates a nuclei template id before it becomes an -id value.
+func safeTemplateID(in string) (string, error) {
+	in = strings.TrimSpace(in)
+	if in == "" {
+		return "", nil
+	}
+	if !reNucleiTemplateID.MatchString(in) {
+		return "", fmt.Errorf("허용되지 않는 nuclei template_id 입니다: %q", in)
+	}
+	return in, nil
+}
+
 // ScaffoldNucleiTool returns the nuclei_scan CoreTool. sessionTargets is the
 // scan allow-list: a target may only be scanned when it appears in the task's
 // assets or in the current intent's text, so the tool can never be pointed at
@@ -307,14 +354,24 @@ func ScaffoldNucleiTool(o NucleiOpts, sessionTargets func() []string) actool.Cor
 				"type":        "string",
 				"description": "쉼표 구분 심각도 필터(예: critical,high). 비우면 전체.",
 			},
+			"tags": map[string]any{
+				"type":        "string",
+				"description": "쉼표 구분 nuclei 태그 필터(예: apache,nginx,struts). CVE 검색으로 얻은 제품을 지정해 관련 템플릿만 돌릴 때 사용합니다.",
+			},
+			"template_id": map[string]any{
+				"type":        "string",
+				"description": "nuclei template-id(예: CVE-2017-5638). 지정하면 해당 템플릿만 실행해 후보 CVE 를 실제로 검증합니다.",
+			},
 		},
 		"required": []any{"targets"},
 	}
 	run := func(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 		var a struct {
-			Targets   []string `json:"targets"`
-			Templates string   `json:"templates"`
-			Severity  string   `json:"severity"`
+			Targets    []string `json:"targets"`
+			Templates  string   `json:"templates"`
+			Severity   string   `json:"severity"`
+			Tags       string   `json:"tags"`
+			TemplateID string   `json:"template_id"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Text("nuclei_scan: 인자를 해석할 수 없습니다: " + err.Error()), nil
@@ -338,10 +395,26 @@ func ScaffoldNucleiTool(o NucleiOpts, sessionTargets func() []string) actool.Cor
 				return actool.Text("nuclei_scan: 작업 범위 밖 대상은 스캔할 수 없습니다: " + strings.Join(denied, ", ")), nil
 			}
 		}
-		opts := o
-		if sev := strings.TrimSpace(a.Severity); sev != "" {
-			opts.ExtraArgs = append(append([]string{}, o.ExtraArgs...), "-severity", sev)
+		tid, err := safeTemplateID(a.TemplateID)
+		if err != nil {
+			return actool.Text("nuclei_scan: " + err.Error()), nil
 		}
+		tags, err := safeTagList(a.Tags)
+		if err != nil {
+			return actool.Text("nuclei_scan: " + err.Error()), nil
+		}
+		opts := o
+		extra := append([]string{}, o.ExtraArgs...)
+		if sev := strings.TrimSpace(a.Severity); sev != "" {
+			extra = append(extra, "-severity", sev)
+		}
+		if tags != "" {
+			extra = append(extra, "-tags", tags)
+		}
+		if tid != "" {
+			extra = append(extra, "-id", tid)
+		}
+		opts.ExtraArgs = extra
 		res, err := RunNucleiSerialized(ctx, opts, targets, a.Templates)
 		if err != nil && res.Summary.Hits == 0 {
 			return actool.Text(err.Error()), nil

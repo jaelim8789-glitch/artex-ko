@@ -564,6 +564,22 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS no_result_min_severity TEXT NOT NULL 
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS no_result_checked_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS stop_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_input_tokens BIGINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS task_credentials (
+    id BIGSERIAL PRIMARY KEY,
+    task_id BIGINT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL,
+    secret_hash TEXT NOT NULL DEFAULT '',
+    secret_len INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'password',
+    endpoint TEXT NOT NULL DEFAULT '',
+    protocol TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    attempted_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, username, secret_hash, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_task_credentials_task ON task_credentials(task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_category ON tasks(category_id, created_at DESC)
     WHERE deleted_at IS NULL AND category_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_pinned ON tasks(pinned_at DESC)
