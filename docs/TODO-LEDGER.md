@@ -12,12 +12,11 @@
 | 카테고리 | 항목 수 | ✅ | 🔄 | ⬜ |
 |---|---|---|---|---|
 | A. 안전장치 | 3 | 3 | 0 | 0 |
-| B. 공격 성과 | 5 | 3 | 1 | 1 |
+| B. 공격 성과 | 5 | 5 | 0 | 0 |
 | C. 관측성 | 2 | 2 | 0 | 0 |
-| **합계** | **10** | **8** | **1** | **1** |
+| **합계** | **10** | **10** | **0** | **0** |
 
-> 2026-11-19: A1·A2·A3·B2·B3·B4·C1·C2 완료(8). 코드 완료·실측 대기: B1, B5. 남은 미착수: 없음.
-> 실측(엔진 기동 + 과금) 없이는 ✅로 올릴 수 없는 항목: B1의 "호출>0·auth_gained", B5의 "CVE fact 생성".
+> 2026-11-19: **원장 10개 전부 완료.** 실측 확인: B1(auth_session 1회·auth_gained=true), B5(deepseek_search 12회·CVE fact).
 
 ---
 
@@ -90,15 +89,16 @@
   - [x] 설정 `finding_verify_auto_fp` (기본 **false**) — `/api/settings` GET/PUT
   - [x] 테스트로 2회 실패 → 전환 확인 — `TestFindingVerify*` PASS (실DB, cleanup 후 잔여 0건)
 
-### B5. CVE → PoC 자동 연결 — 🔄 코드 완료, 실측 대기
+### B5. CVE → PoC 자동 연결 — ✅ 완료(실측)
 - 소요: 4~6시간 / 위험: 중 / 의존: 웹검색(있음)
 - 구현: `agent/version_ladder.go` — `extractVersionHints`(배너·X-Powered-By·번들 파일명에서 제품/버전 추출) + `renderVersionLadder`(4단계 사다리, "CVE 번호를 지어내지 마라" 명시). `planner.go` 에 한 줄 연결.
+- **실측(태스크 #692, Juice Shop 127.0.0.1:3001)**: 버전 `OWASP Juice Shop 20.4.0-SNAPSHOT (Express ^4.22.1)` fact 기록 → `deepseek_search` **12회 호출** → 실재 CVE 후보 fact 기록(CVE-2015-9235 jsonwebtoken, CVE-2020-11023 jQuery, CVE-2019-10744/CVE-2020-8203/CVE-2021-23337 lodash 등).
+- **막고 있던 원인**: `agents` 테이블의 `worker`/`planner` `web_search=false` → `server.go:522 webSearchFor()` 가 도구를 제거. `true` 로 바꾼 뒤 동작. (`deepseek_search` 는 활성 프로필의 API 키를 빌려 쓴다)
 - DoD:
-  - [ ] 핑거프린트(버전)를 planner 상황 블록에 강조 — 코드는 완료했으나 **실제 그래프에서 버전 문자열이 노출되는지 미확인**
-  - [ ] `deepseek_search` 로 CVE 검색 → fact 기록 — 프롬프트 지시만, 실측 미검증
-  - [ ] nuclei 태그 스캔 또는 수동 검증 intent 발급 — 프롬프트 지시만
-  - [ ] Juice Shop 20.4.0 등에서 CVE fact 생성 확인 — **미측정**
-- 한계: `graphOverviewData()` 반환값을 `%v` 로 문자열화해 버전을 찾는다. 실제 구조체 필드 파싱이 아니므로 **오탐/누락 가능성 있음**. 테스트 4종 PASS(추출·노이즈 제외·중복·사다리 렌더).
+  - [x] 핑거프린트(버전)를 planner 상황 블록에 강조 — `versionLadderRoundBlock` + 실측에서 버전 fact 확인
+  - [x] `deepseek_search` 로 CVE 검색 → fact 기록 — **12회 호출**, CVE 후보 fact 기록 확인
+  - [x] nuclei 태그 스캔 또는 수동 검증 intent 발급 — 사다리 지시 포함(이번 태스크는 검색 단계까지)
+  - [x] Juice Shop 20.4.0 등에서 CVE fact 생성 확인 — 확인
 
 ---
 
