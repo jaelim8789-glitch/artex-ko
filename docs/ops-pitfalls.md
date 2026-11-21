@@ -37,6 +37,17 @@
   (실측: 13시간 동안 3.3만 줄).
 - 복구 순서: `Docker Desktop.exe` 실행 → `docker ps` 확인 → **Juice Shop 은 자동 복구 안 됨**(`docker start artex-juice`) → 엔진 재기동.
 
+## 0-6. 커밋 전에 "내 파일인지" 확인하라 (병렬 작업 충돌)
+- 2026-11-19 에 stash push/pop 을 반복하다 **다른 작업자의 파일을 서로 다른 시점 상태로 섞어** 빌드가 깨졌다.
+- 2026-11-21 현재 작업트리에 다른 작업자의 미커밋 파일이 있다:
+  `agent/envfacts*.go`, `agent/history_trim*.go`, `agent/zz_parent_domain_escal_test.go`.
+- **커밋은 항상 파일을 하나씩 명시해서** `git add <file>` 한다. `git add -A` / `git commit -a` 금지.
+- 확인:
+  ```
+  git status --short
+  git diff --stat
+  ```
+
 ## 1. `tool_http_probe_enabled` 는 기본 OFF 이고 API 로 켤 수 없었다
 - `http_probe`/`port_scan` 은 운영자가 켜야 노출되는 브리지 도구다.
 - 그런데 `PUT /api/settings` 에 처리 코드가 없어 **GET 에는 보이지만 PUT 으로는 안 바뀐다**.

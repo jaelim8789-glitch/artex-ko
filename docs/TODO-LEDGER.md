@@ -124,10 +124,23 @@
 
 ---
 
-## E. 다음 업그레이드 (2026-11-19 인계)
+## E. 다음 업그레이드 (2026-11-19 인계, 2026-11-21 마무리 정리)
 
 > 원장 A·B·C 는 전부 ✅. 아래는 **이번에 코드는 됐지만 실측이 막힌 것**과 **남은 신기능**이다.
 > 상세: `docs/upgrade-completion-20261119.md`
+
+### 📌 여기서 멈춘 지점 (2026-11-21)
+
+사용자 요청으로 **업그레이드는 여기서 마무리**한다. E1~E3 은 코드/문서가 준비돼 있으므로
+다음에 "ARTEX 이어서" 하면 아래 순서로 바로 시작할 수 있다.
+
+| 순서 | 항목 | 지금 상태 | 첫 행동 |
+|---|---|---|---|
+| 1 | E3 자격증명→스프레이 | 미구현 | `credential_attack` 이 `ListCredentials` 를 읽게 수정 |
+| 2 | E1 nuclei PoC | 코드 완료 | `docker start artex-juice` → 태스크 1개 |
+| 3 | E2 대조 모델 | 배선 완료 | 두 번째 모델 프로필 추가 |
+
+E4(레이스 컨디션)는 보류 유지.
 
 ### E1. B5 nuclei PoC 실제 실행 — ⬜ 미실측
 - 소요: 30분 / 위험: 낮음
@@ -170,6 +183,35 @@
 ---
 
 ## 완료 이력 (날짜별)
+
+### 2026-11-21 (ARTEX envfacts 이식 — TokenEconomizer 아이디어)
+
+| 항목 | 결과 |
+|---|---|
+| 신규 | `agent/envfacts.go` (학습 로직), `agent/envfacts*_test.go` (테스트 4개) |
+| 수정 | `agent/worker.go` +7줄 (sysBody 주입), `db/exploration.go` +53줄 (`BashFailureRepair`) |
+| 토글 | `ARTEX_ENVFACTS=off` 로 비활성 가능 |
+| 검증 | `go build` / `go vet` / `go test ./agent/ ./db/` 전부 통과 |
+| 정적 측정 | 블록 314 bytes / 3줄 (상한 준수). 학습원: 실패 1,869건(Bash 1,620) |
+| 학습 예시 | `get-content`→`get-childitem`, `nslookup`→`get-childitem`, `python`→`get-childitem` |
+| **실제 태스크 측정** | ❌ **미완** — LLM pool의 가짜 `test-key` 프로필이 401 반복 → 태스크 `created`에서 정지 |
+| 부작용 | 태스크 817 `failed` 처리, intent 6513 `open` 복구, 중단된 실험 정리 완료 |
+| 백업 | `dist/artex-win.exe.bak-20261121` (원본), `dist/config.json` 신규 생성됨 |
+| 미해결 | LLM pool `test-key` 프로필 오염 (우리 작업 무관, 기존 환경 문제) |
+
+### 2026-11-21 (TokenEconomizer 도입 실험 — opencode)
+| 항목 | 결과 |
+|---|---|
+| clone | `C:\Users\UserA\Projects\TokenEconomizer` (depth 1) |
+| 복사 설치 | `~/.config/opencode/plugins/tokeneconomizer.ts` + `tokeneconomizer-env.ts`(TE_* 환경 주입) |
+| 원인 1 | opencode 2.2.6 이 assistant 파트가 빈 껍데기 사본 생성 (#118 변형) |
+| 원인 2 | `complete()` 가 `transcript_path=None` 일 때 폴백 미발동 → 학습 0 |
+| 패치 | `hosts.py`(complete 폴백 조건·반환 경로), `trace/opencode.py`(`opencode_has_assistant_content`), `trace/__init__.py`, `plugin/opencode/tokeneconomizer.ts`(`TE_OPENCODE_SCRIPTS`) |
+| 검증 A | fold 성공: 14세션, prompts 79, requests 505, effective_tokens 12.3M (누적 24.6M) |
+| A 결과 | microskills=envfacts, 5세션 관측, **facts 0개** — 실패 폼이 성공 폼으로 "복구"되지 않아 조건 미충족(`envfacts.py:370-373`) |
+| B 결과 | **불가** — `opencode run`이 SessionStart를 안 보내 `sessions/` 스토어가 0개 → ended-green turn 0 → envelope 학습 불가 |
+| 격리 | telemon `.opencode/opencode.json` 에 `TE_DISABLE=1` |
+| **철회 (2026-11-21)** | 실효 0(절감 미측정) → **전부 되돌림**. 플러그인 2파일 삭제, telemon·artex `.opencode` 삭제, `~/.tokeneconomizer` 삭제, 클론 `git checkout -- .` (clean). 패치 백업: `%TEMP%\opencode\tokeneconomizer-opencode2.2.6.patch` (65KB) |
 
 ### 2026-11-18 (원장 항목 트리거)
 | 항목 | 내용 |
