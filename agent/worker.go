@@ -767,6 +767,15 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}
+	// Learned shell repairs for this exploration: only pairs where a Bash form
+	// failed and a later call in the same intent succeeded, repeated across
+	// sessions. Read-only, best-effort; a lookup failure never blocks the run.
+	// ARTEX_ENVFACTS=off disables the block (used to measure its effect).
+	if os.Getenv("ARTEX_ENVFACTS") != "off" {
+		if pairs, err := ts.BashFailureRepair(200); err == nil && len(pairs) > 0 {
+			sysBody += learnEnvFacts([][]envFactEvidence{toEvidence(pairs)})
+		}
+	}
 	// 意图块 → 意图锚定资产块 → 启动指令：全部追加在静态头之后（sysTail 含 {{.Now}} 等易变变量）。
 	sysBody += renderIntentTask(intent)
 	if as != nil {

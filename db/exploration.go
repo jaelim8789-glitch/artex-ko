@@ -2018,6 +2018,59 @@ FROM activity WHERE exploration_id=$1 AND kind<>'thinking' AND id IN (`+strings.
 	return out, rows.Err()
 }
 
+// BashFailureRepair returns the shell command pairs a worker's Bash calls
+// produced: each failed tool_use joined to its tool_result, and the next Bash
+// call in the same intent that succeeded. The env-fact learner
+// (agent.learnEnvFacts) turns repeated pairs across sessions into prompt facts;
+// this is the only read it needs.
+func (s *ExplorationStore) BashFailureRepair(limit int) ([][2]string, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`SELECT
+    COALESCE(u.detail,''), COALESCE(ok.detail,'')
+FROM activity u
+JOIN activity r
+  ON r.exploration_id = u.exploration_id
+ AND r.tool_use_id = u.tool_use_id
+ AND r.kind = 'tool_result'
+JOIN LATERAL (
+    SELECT ok.detail
+      FROM activity ok
+      JOIN activity rr
+        ON rr.exploration_id = ok.exploration_id
+       AND rr.tool_use_id = ok.tool_use_id
+       AND rr.kind = 'tool_result'
+     WHERE ok.exploration_id = u.exploration_id
+       AND ok.kind = 'tool_use'
+       AND ok.tool = 'Bash'
+       AND COALESCE(ok.node_id, -1) = COALESCE(u.node_id, -1)
+       AND ok.id > u.id
+       AND NOT rr.is_error
+     ORDER BY ok.id
+     LIMIT 1
+  ) ok ON true
+WHERE u.exploration_id = $1
+  AND u.kind = 'tool_use'
+  AND u.tool = 'Bash'
+  AND r.is_error
+ORDER BY u.id DESC
+LIMIT $2`, s.expID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := [][2]string{}
+	for rows.Next() {
+		var failed, worked string
+		if err := rows.Scan(&failed, &worked); err != nil {
+			return nil, err
+		}
+		out = append(out, [2]string{failed, worked})
+	}
+	return out, rows.Err()
+}
+
 // ActivityByIDsForTerminalIntents is the inherited-detail read boundary. It
 // deliberately excludes node-less planner/main rows, non-intent activities, live
 // source work, and thinking. Local callers that need legacy behavior use
