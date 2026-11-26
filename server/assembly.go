@@ -212,6 +212,10 @@ func seedPrompts(pg *db.DB) {
 func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	agent.FindingTrafficBindingEnabled = func() bool { return pg.GetBool(settingAgentTrafficBinding, false) }
 	agent.FindingVerificationEnabled = func() bool { return pg.GetBool(settingFindingVerify, true) }
+	// F7-A: 같은 work 의 반복 조회 거절. 기본 켜짐.
+	agent.ReconWallEnabled = func() bool { return pg.GetBool(settingReconWall, true) }
+	// F7-B: 정찰만 반복하는 태스크 자동 정지. 기본 꺼짐(거의 다 이룬 태스크를 죽일 수 있음).
+	agent.ReconStopEnabled = func() bool { return pg.GetBool(settingReconStop, false) }
 	// failed 2회 연속 → false_positive 자동 전환. 기본 꺼짐(기동 시 읽기에도 같은 기본값 사용).
 	agent.FindingAutoFalsePositiveEnabled = func() bool { return pg.GetBool(settingFindingAutoFP, false) }
 	// Cross-model finding check (idea C). Off by default: it doubles the per-finding

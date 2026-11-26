@@ -11,6 +11,10 @@ import (
 // without producing a qualifying finding (upstream #133).
 const StopReasonNoResult = "no_result"
 
+// StopReasonReconStall marks a task the engine stopped because its recent tool
+// calls were lookup-only (F7-B, recon_stop_enabled).
+const StopReasonReconStall = "recon_stall"
+
 // NoResultOptions is the per-task "stop when idle" checkpoint. Zero seconds means
 // the checkpoint is off, so existing tasks behave exactly as before.
 type NoResultOptions struct {

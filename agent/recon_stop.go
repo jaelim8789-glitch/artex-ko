@@ -47,16 +47,30 @@ type reconStopGate struct {
 
 func newReconStopGate() *reconStopGate { return &reconStopGate{} }
 
-// observe records one round's assessment and reports whether the stop
-// threshold has been reached. streak resets on any round without a repeat, so
-// a task that alternates lookup and attack work is never stopped.
-func (g *reconStopGate) observe(repeats int) (bool, int) {
+// NewReconStopGate returns an empty stall gate for the engine watchdog.
+type ReconStopGate = reconStopGate
+
+func NewReconStopGate() *ReconStopGate { return newReconStopGate() }
+
+// ReconStopOn reports whether the operator turned the stall stop on.
+func ReconStopOn() bool { return reconStopOn() }
+
+// Observe records one poll's assessment and reports whether the stop threshold
+// has been reached.
+func (g *reconStopGate) Observe(stalled int) (bool, int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if repeats <= 0 {
+	if stalled <= 0 {
 		g.streak = 0
 		return false, 0
 	}
 	g.streak++
 	return g.streak >= reconStopStreak, g.streak
+}
+
+// observe records one round's assessment and reports whether the stop
+// threshold has been reached. streak resets on any round without a repeat, so
+// a task that alternates lookup and attack work is never stopped.
+func (g *reconStopGate) observe(repeats int) (bool, int) {
+	return g.Observe(repeats)
 }
