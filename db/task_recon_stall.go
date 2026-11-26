@@ -1,6 +1,10 @@
 package db
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
 
 // F7-B: 정찰만 반복하는 태스크를 자동 정지하기 위한 판정 쿼리.
 //
@@ -57,14 +61,30 @@ FROM calls`, taskID, ReconWindowSize).Scan(&lookups, &others, &total)
 	return lookups > 0 && others == 0, nil
 }
 
+// TaskArchived reports whether the task is archived. Archived tasks are kept
+// for the UI only: they are not running work, so no watchdog may police them
+// (2026-11-26: the stall stop rewrote an archived task's stop_reason).
+func (d *DB) TaskArchived(taskID int64) (bool, error) {
+	var archived bool
+	err := d.QueryRow(`SELECT archived_at IS NOT NULL FROM tasks WHERE id=$1`, taskID).Scan(&archived)
+	if err != nil {
+		return false, err
+	}
+	return archived, nil
+}
+
 // StopTaskForReconStall records the stall stop reason once. Returns true only for
 // the call that made the transition, so the coordinator settles the task once.
+// Archived tasks are never stopped.
 func (d *DB) StopTaskForReconStall(ctx context.Context, taskID int64) (bool, error) {
 	var id int64
 	err := d.QueryRowContext(ctx, `UPDATE tasks SET stop_reason=$2
- WHERE id=$1 AND (stop_reason='' OR stop_reason<>$2)
+ WHERE id=$1 AND archived_at IS NULL AND (stop_reason='' OR stop_reason<>$2)
  RETURNING id`, taskID, StopReasonReconStall).Scan(&id)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
 		return false, err
 	}
 	return id > 0, nil

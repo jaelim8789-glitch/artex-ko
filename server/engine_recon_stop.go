@@ -57,6 +57,15 @@ func (e *Engine) reconStopCoordinator(ctx context.Context, t *Task) {
 		if id <= 0 {
 			return
 		}
+		archived, err := e.m.pg.TaskArchived(id)
+		if err != nil {
+			log.Printf("[recon-stop] task %s 보관 여부 조회 실패: %v", t.ID, err)
+			continue
+		}
+		if archived {
+			// Archived tasks are kept for the UI; they are not running work.
+			return
+		}
 		stalled, err := e.m.pg.ReconStalled(id)
 		if err != nil {
 			log.Printf("[recon-stop] task %s 정찰 판정 조회 실패: %v", t.ID, err)

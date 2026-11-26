@@ -272,6 +272,29 @@ E4(레이스 컨디션)는 보류 유지.
   `TestProfileRetry*` 4건 실패 — **내 변경을 stash 로 빼도 동일하게 실패**해 `artex_test` DB 오염임을 확인.
   별건으로 정리 필요(내 코드와 무관).
 
+### F11. B안 수정 후 실측 + archived 가드 — ✅ 완료(2026-11-26)
+- 실 태스크 **#903**(상한 600만·40분): `done`, `stop_reason=''` — **오판 정지 없음**. bench **8/10**, finding 8건, 4.30M 토큰, 182회 호출, report_finding 12·http_probe 7.
+- **[추가 발견] archived 태스크 오염**: 버그 시절(수정 전)에 archived 상태였던 **#280(finding 34건!)**·**#862** 의
+  `stop_reason` 이 `recon_stall` 로 덮여 있었다. 둘 다 archived zombie 인데 시작 재스캔이 감시 루프에 넘겼기 때문.
+- 수정: `db.TaskArchived()` 추가, 코디네이터가 archived 면 **즉시 종료**, `StopTaskForReconStall` 에
+  `AND archived_at IS NULL` 추가. UPDATE 0행(`sql.ErrNoRows`)은 오류가 아니라 `false` 로 처리.
+- DoD:
+  - [x] `TestStopTaskForReconStallSkipsArchived` PASS — archived 태스크는 정지도 stop_reason 변경도 안 됨
+  - [x] `TestReconStalled*` 4건 PASS, `TestStopTaskForReconStall*` PASS
+  - [x] 회귀: `go build ./...`, `go vet` 무출력, `go test ./db/` ok(42초), `./agent/` ok(14.5초), `./server/` ok
+  - [x] 실측 #903 정상 종료 (bench 8/10)
+- 남은 위험: #280·#862 의 `stop_reason='recon_stall'` 은 **정정하지 않았다**(archived 행, 원래 값 미상). 필요하면 `''` 로 되돌린다.
+
+### F12. `artex_test` 오염 정리 + 재발 방지 — ✅ 완료(2026-11-26)
+- 백업: `backup/artex_test_20261126.sql` (1.6MB)
+- 삭제: ScopeCo/overview-scope 회사·스코프, 테스트 LLM 프로필 24건, 고정 IP 자산(198.51.100.9 등)
+- **근본 원인**: 테스트가 만든 행을 스스로 지우지 않아 **중단된 실행이 다음 실행을 깨뜨림**
+  (UNIQUE(name) 23505, 이전 회사 스코프가 새 자산을 가로챔)
+- 재발 방지: `TestCompanyScopeAttribution` 정리 시 회사+스코프 삭제, `TestPoolProfilesOrder`·
+  `TestProfileRetry*` 는 생성 전 자기 이름의 잔여 행 삭제
+- DoD: [x] `go test ./db/` **3회 연속 통과**(41.9s / 36.9s / 41.9s)
+
+
 
 
 

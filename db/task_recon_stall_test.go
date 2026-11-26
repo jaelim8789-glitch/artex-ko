@@ -93,6 +93,48 @@ func TestReconStalledDetectsLookupOnly(t *testing.T) {
 	}
 }
 
+// TestStopTaskForReconStallSkipsArchived pins the 2026-11-26 side effect: the
+// stall stop rewrote stop_reason on archived tasks 280 and 862 because the
+// startup rescan still hands them to the watchdog.
+func TestStopTaskForReconStallSkipsArchived(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	task, err := d.CreateTask("recon stop archived", "probe", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+
+	if _, err := d.Exec(`UPDATE tasks SET archived_at=now() WHERE id=$1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := d.TaskArchived(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !archived {
+		t.Fatal("task must read as archived")
+	}
+	ok, err := d.StopTaskForReconStall(context.Background(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("an archived task must never be stopped for a recon stall")
+	}
+	var reason string
+	if err := d.QueryRow(`SELECT stop_reason FROM tasks WHERE id=$1`, task.ID).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "" {
+		t.Fatalf("archived task stop_reason must stay untouched, got %q", reason)
+	}
+}
+
 // TestReconStalledReproduces902 is the regression for the 2026-11-26 false stop:
 // task 902 produced 8 findings and bench 8/10 through http_probe and
 // report_finding, yet was stopped as recon_stall. Its real working mix must
