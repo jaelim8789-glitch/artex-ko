@@ -92,3 +92,95 @@ func TestReconStalledDetectsLookupOnly(t *testing.T) {
 		t.Fatal("stop reason must stay a stable string the UI can render")
 	}
 }
+
+// TestReconStalledReproduces902 is the regression for the 2026-11-26 false stop:
+// task 902 produced 8 findings and bench 8/10 through http_probe and
+// report_finding, yet was stopped as recon_stall. Its real working mix must
+// never read as stalled.
+func TestReconStalledReproduces902(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	task, err := d.CreateTask("recon stall 902 regression", "probe", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM activity WHERE exploration_id=$1`, task.ExplorationID)
+		_ = d.DeleteTask(task.ID)
+	})
+	if _, err := d.Exec(`DELETE FROM activity WHERE exploration_id=$1`, task.ExplorationID); err != nil {
+		t.Skipf("activity cleanup unavailable (%v) — skipping", err)
+	}
+
+	insert := func(tool string, n int) {
+		for i := 0; i < n; i++ {
+			if _, err := d.Exec(`INSERT INTO activity(exploration_id, worker, kind, tool, summary)
+				VALUES($1,'worker','tool_use',$2,'x')`, task.ExplorationID, tool); err != nil {
+				t.Skipf("activity insert unavailable (%v) — skipping", err)
+			}
+		}
+	}
+
+	// The tail of 902's real trace, newest last: mostly Bash/Write plus a lookup.
+	for _, tool := range []string{"Bash", "list_assets", "Write", "Bash", "traffic_search", "Write", "Bash"} {
+		insert(tool, 1)
+	}
+	insert("report_finding", 3)
+	insert("http_probe", 3)
+	insert("Bash", 26)
+
+	stalled, err := d.ReconStalled(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stalled {
+		t.Fatal("a task that is calling Bash/Write/http_probe/report_finding must never be called stalled")
+	}
+}
+
+// TestReconStalledIgnoresNonToolRows keeps the window honest: result/text/round
+// rows must not fill it and hide a real stall.
+func TestReconStalledIgnoresNonToolRows(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	task, err := d.CreateTask("recon stall row kinds", "probe", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM activity WHERE exploration_id=$1`, task.ExplorationID)
+		_ = d.DeleteTask(task.ID)
+	})
+	if _, err := d.Exec(`DELETE FROM activity WHERE exploration_id=$1`, task.ExplorationID); err != nil {
+		t.Skipf("activity cleanup unavailable (%v) — skipping", err)
+	}
+
+	for i := 0; i < ReconWindowSize; i++ {
+		if _, err := d.Exec(`INSERT INTO activity(exploration_id, worker, kind, tool, summary)
+			VALUES($1,'worker','tool_use','list_assets','x')`, task.ExplorationID); err != nil {
+			t.Skipf("activity insert unavailable (%v) — skipping", err)
+		}
+	}
+	for i := 0; i < ReconWindowSize*2; i++ {
+		if _, err := d.Exec(`INSERT INTO activity(exploration_id, worker, kind, summary)
+			VALUES($1,'worker','result','y')`, task.ExplorationID); err != nil {
+			t.Skipf("activity insert unavailable (%v) — skipping", err)
+		}
+	}
+
+	stalled, err := d.ReconStalled(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stalled {
+		t.Fatal("result rows must not hide a lookup-only stall")
+	}
+}

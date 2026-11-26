@@ -238,6 +238,42 @@ E4(레이스 컨디션)는 보류 유지.
 - 교훈: `recon_stop` 좌초 태스크는 **LLM 이 살아 있어야** 활동이 쌓인다. 키가 죽으면 A/B 둘 다 검증 불가.
 - 남은 일: 유효한 DeepSeek API 키를 38번 프로필에 넣고 태스크 재실행 → 그때 `--bench` 점수와 정찰 도구 비중 변화를 비교.
 
+### F9. A/B 실측 결과 — ✅ 완료(2026-11-26)
+- 키 복구: 38번 `deepseek-flash` 에 새 키 주입 → 401 해소. **서버 재기동 필요**(시작 시 프로필 캐시) — 첫 두 태스크는 옛 키로 실패했고 재기동 후 정상.
+
+| 태스크 | 상태 | input | calls | finding | bench | 시간 | 비고 |
+|---|---|---|---|---|---|---|---|
+| 796 (구) | timeout | 8.7M | 485 | 0 | 0/10 | 28h | list_assets 288 |
+| 810 (구) | timeout | 9.0M | 435 | 0 | 0/10 | 21h | list_assets 112 |
+| 193 (구) | done | 79.0M | 2,539 | 45 | **8/10** | 1h53m | 대형 목표 |
+| 900 (신) | done | 1.08M | 53 | 5 | 2/10 | **3분** | 좁은 목표 |
+| 901 (신) | done | 4.00M | 162 | 5 | **6/10** | **7분** | 넓은 목표 |
+
+- **[확실] B안 실 발동 확인**: `05:34:45 [recon-stop] task 862 정찰만 3라운드 반복 → 중단(recon_stall)` —
+  태스크 #862 는 11-21 생성 후 방치됐다가 오늘 재기동 시 자동 정지됐고, 도구 구성이 `LS 8 · list_companies 6 · list_assets 5 · node_detail 4` 로 **조회 도구 100%**, finding 0. 정지 사유·시각 기록 확인.
+- **[확실] 토큰 상한 정상**: 900 은 801,648 > 800,000, 901 은 3,298,208 > 3,000,000 에서 `token_budget` 중단.
+- **[미검증] A안(반복 거절) 발동 0건**: 900/901 의 list_assets 는 각각 서로 다른 DSL 5회라 **같은 조건 반복이 없어** 임계(4회)에 닿지 않았다. A안 로직은 단위 테스트로만 검증됨.
+- **[추정] 성능 개선의 귀속 불명**: 796/810(11-20)과 901(11-26) 사이에 B1~B5 개선이 먼저 들어가 있어, 개선분 전체를 A/B 탓으로 돌릴 수 없다.
+
+### F10. B안 오판 버그 수정 (2026-11-26) — ✅ 완료
+- **증상**: 태스크 902(bench **8/10**, finding 8건, http_probe 7·report_finding 10)가
+  `05:59:24 [recon-stop] 정찰만 3라운드 반복 → 중단(recon_stall)` 로 **오판 정지**.
+- **원인 2개** (`db/task_recon_stall.go`):
+  1. "공격 도구"를 7개 화이트리스트로 셈 → `report_finding`·`Bash`·`Write` 등 실제 작업이 공격으로 안 잡힘
+  2. `kind='tool_use'` 만 세야 하는데, 창을 "최근 40건"으로만 자름 → 902 최근 40건은 `Bash, add_intent, Write…` 이고 조회 1건
+- **수정**: 판정을 "조회 도구가 아닌 호출이 **하나라도 있으면 진행**"으로 뒤집고, `kind='tool_use' AND tool<>''` 로 창을 고정.
+- **실측 검증**: 902 의 마지막 40 도구 호출 = **조회 1 / 그 외 39** → 새 쿼리는 **정지 안 함**.
+- DoD:
+  - [x] 902 작업 혼합 재현 테스트 `TestReconStalledReproduces902` PASS (Bash/Write/http_probe/report_finding 섞임)
+  - [x] 비도구 행(`result`)이 창을 채워 정찰 정지를 숨기지 못함 `TestReconStalledIgnoresNonToolRows` PASS
+  - [x] 조회만 40건 → stalled=true, 공격 1건 → false `TestReconStalled*` 4/4 PASS
+  - [x] `recon_stop_enabled` 을 **false 로 내려둠**(수정 검증 전 안전조치). 재활성화는 별도 판단.
+- **미해결**: `go test ./db/` 전체 실행 시 `TestCompanyScopeAttribution`·`TestPoolProfilesOrder`·
+  `TestProfileRetry*` 4건 실패 — **내 변경을 stash 로 빼도 동일하게 실패**해 `artex_test` DB 오염임을 확인.
+  별건으로 정리 필요(내 코드와 무관).
+
+
+
 
 - 동기: 외부 연구(arXiv 2610.04433)가 요구하는 형식 = **같은 지표로 나란히 + 재실행 대조**
 - 구현: `tools/artex_compare.py` (+`test_artex_compare.py` 5개)
