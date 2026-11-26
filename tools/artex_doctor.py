@@ -38,6 +38,8 @@ PG = [
 FLASH_ID = 38
 PYTHON_RATIO_WARN = 0.7
 RECENT_LIMIT = 5
+# created 상태로 이 일수 이상 갱신이 없으면 좀비 태스크로 본다(F3).
+STALE_CREATED_DAYS = 1
 
 # agent/ 의 등록 도구 이름에서 가져온 목록. 이 도구들이 한 번도 안 불리면 정찰만 한 것이다.
 ATTACK_TOOLS = [
@@ -242,6 +244,36 @@ def recent_report() -> int:
     return 1 if problems else 0
 
 
+def bench_report(task_id: str) -> int:
+    """F1: 벤치 오라클 점수를 doctor 안에서 바로 낸다.
+
+    판정 로직은 tools/artex_bench_score.py 한 곳에만 둔다(중복 구현 금지).
+    정답표는 Juice Shop 전용이라 다른 대상 태스크에는 '해당 없음'을 안내한다.
+    """
+    got = task_usage(task_id, quiet=True)
+    if got is None:
+        print(f"  [!!] 태스크 #{task_id} 가 없습니다")
+        return 1
+    tool = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "artex_bench_score.py"
+    )
+    p = subprocess.run(
+        [sys.executable, tool, "--task", task_id],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    out = (p.stdout or "").strip()
+    err = (p.stderr or "").strip()
+    if p.returncode != 0 or not out:
+        print(f"  [!!] 채점 실패: {out or err}")
+        return 1
+    print("=== ARTEX doctor ===")
+    print(out)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -264,6 +296,11 @@ def main() -> int:
         action="store_true",
         help=f"최근 완료 태스크 {RECENT_LIMIT}개를 표로 비교한다",
     )
+    ap.add_argument(
+        "--bench",
+        metavar="ID",
+        help="태스크를 bench/baseline.json(Juice Shop 정답표)과 대조해 점수를 낸다. 예: --bench 193",
+    )
     args = ap.parse_args()
 
     if args.item:
@@ -272,6 +309,8 @@ def main() -> int:
         return task_report(args.task)
     if args.recent:
         return recent_report()
+    if args.bench:
+        return bench_report(args.bench)
 
     problems: list[str] = []
     notes: list[str] = []
@@ -315,6 +354,32 @@ def main() -> int:
         notes.append(
             f"실행/대기 중 태스크 {run}개 → {detail}. 새 테스트 전에 정리 여부를 판단하세요."
         )
+
+    # 2b) 정체 태스크 (F3). created 상태로 오래 멈춘 행은 '대기 중'이 아니라
+    # '엔진이 집어가지 못한 좀비'다. 2026-11-26 실측: 261건이 updated_at 5일 전인데
+    # 위 2)는 이것을 [ok] 로 통과시켰다. 1일 이상이면 사람이 봐야 한다.
+    stale = q(
+        "SELECT count(*) FROM tasks WHERE status='created' AND archived_at IS NULL "
+        f"AND updated_at < now() - interval '{STALE_CREATED_DAYS} days'"
+    )
+    if stale.isdigit() and int(stale) > 0:
+        oldest = q(
+            "SELECT min(updated_at)::date::text FROM tasks WHERE status='created' "
+            f"AND archived_at IS NULL AND updated_at < now() - interval '{STALE_CREATED_DAYS} days'"
+        )
+        sample = q(
+            "SELECT string_agg(id::text, ' ' ORDER BY id DESC) FROM (SELECT id FROM tasks "
+            "WHERE status='created' AND archived_at IS NULL "
+            f"AND updated_at < now() - interval '{STALE_CREATED_DAYS} days' "
+            "ORDER BY id DESC LIMIT 8) s"
+        )
+        problems.append(
+            f"정체 태스크 {stale}건 — created 상태로 {STALE_CREATED_DAYS}일 이상 멈춤"
+            f"(가장 오래된 갱신 {oldest}). 최근: {sample}. "
+            "새 태스크를 걸기 전에 정리(archive/control)하세요."
+        )
+    elif stale.isdigit():
+        notes.append(f"정체 태스크 0건 ({STALE_CREATED_DAYS}일 기준)")
 
     # 3) 비싼 모델
     pro = q(

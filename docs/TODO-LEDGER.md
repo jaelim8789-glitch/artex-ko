@@ -16,6 +16,8 @@
 | C. 관측성 | 2 | 2 | 0 | 0 |
 | **합계** | **10** | **10** | **0** | **0** |
 
+> 2026-11-26: F(하네스 개선) 2개 추가 — F1 벤치 오라클 점수 ✅, F2 정체 태스크 조기 판정 ✅. 아래 E 표 참조.
+
 > 2026-11-19: **원장 10개 전부 완료.** 실측 확인: B1(auth_session 1회·auth_gained=true), B5(deepseek_search 12회·CVE fact).
 > 아래 **E(다음 업그레이드)** 는 이번에 코드가 됐지만 실측이 막힌 3건 + 보류 1건이다.
 
@@ -168,6 +170,39 @@ E4(레이스 컨디션)는 보류 유지.
 
 ### E4. 원장에 없는 제안서 항목 — ⏸ 보류
 - 레이스 컨디션 도구: 결제/쿠폰류 한정·중복 거래 위험. 사용자 판단으로 **보류 유지**.
+
+---
+
+## F. 하네스 개선 (2026-11-26 사용자 요청 "전부 진행")
+
+> 배경 실측: 최근 태스크 810/796 은 9.0M/8.7M 토큰을 태우고 **finding 0**. 반면 `bench/baseline.json`
+> 기준 Juice Shop 6.2.0 은 **순수 HTTP 요청 1회**로 500 스택·/ftp 노출·로그인 SQLi JWT 발급이 된다.
+> 즉 병목은 모델이 아니라 **판정기(오라클)와 조기 실패 판정이 없는 하네스**다.
+
+### F1. 벤치 오라클 점수 — ✅ 완료(2026-11-26)
+- 소요: 40분 / 위험: 낮음 / 의존: 없음
+- 적용 범위: **일부만** — 정답표(`bench/baseline.json`)는 Juice Shop 고정 목록이라 다른 대상에는 "해당 없음"
+- 구현: `tools/artex_bench_score.py` (doctor `--bench <task>` 로 호출)
+- DoD:
+  - [x] baseline.json 파싱 + finding(vulnclass/name/evidence) 매칭 함수 + 단위 테스트 — `tools/test_artex_bench_score.py` **8/8 PASS**
+  - [x] `python tools/artex_bench_score.py --task <id>` 로 점수/맞춘 항목/빠진 항목 출력 — 실DB 193/810 확인
+  - [x] 실DB에서 실제 태스크 1건에 대해 실행해 숫자 산출 — **#193 = 8/10 (80%)**, **#810 = 0/10**, `--expect telemon` = skip
+- 실측 중 잡은 오탐(수정 완료): 1차 매처는 vulnclass 단어 하나(`IDOR`/`SQLi`)로 걸려
+  **finding #367 이 4항목 동시 매칭**, #284(evidence 끝의 `Coup…`)가 promo 로 오매칭 → #193 점수 100%→8/10 교정.
+  `evidence_hints` 는 evidence 본문에만, `classes` 는 좁은 복합어만 쓰도록 변경.
+- 한계: `js_promo_forged` 는 baseline.json 이 `placeholder` 라 상세 정의가 없음 → 증거 조각이 좁다.
+  #193 scoreboard 는 실제로 확인 안 한 항목(정직한 X).
+
+### F2. 정체 태스크 조기 판정 + 비싼 모델 가드 — ✅ 완료(2026-11-26)
+- 소요: 30분 / 위험: 낮음 / 의존: 없음
+- 적용 범위: **모든 태스크** (doctor 공통 점검) / 모델 가드는 **부분**(validateTaskProfileIDs 경유 경로만,
+  에이전트 바인딩 경로 `agents.llm_profile_id` 는 미차단 — 별건)
+- DoD:
+  - [x] doctor 가 `created` 상태로 N일 이상 멈춘 태스크를 `[!!]` 로 표시 (현재 261건이 `[ok]` 로 통과) — `STALE_CREATED_DAYS=1`, 실DB에서 `[!!] 정체 태스크 44건…` 발생 확인(archived 제외 후 44)
+  - [x] 정체 0건이면 경고 없음(회귀 방지) — `tools/test_artex_doctor.py` **3/3 PASS**(261→exit 1, 0→exit 0)
+  - [x] 회귀 확인: 기존 점검 5종(프로바이더/정체/비쌈/예산/원장) 출력 정상 — 실DB 실행 확인
+- 발견: 모델 가드는 **이미 있었다**. 35번 pro 프로필은 `api_key` 비어 있고 `pool_exclude=true` 라
+  `loadProfileConfig` 가 키 없음으로 거부 → 코드 추가 없이 현 상태 유지가 맞다(중복 구현 금지).
 
 ---
 
