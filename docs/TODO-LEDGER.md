@@ -204,7 +204,29 @@ E4(레이스 컨디션)는 보류 유지.
   - [x] DB 오류 시 "DB 조회 실패"로 표면화(조용히 통과 금지) — 테스트 PASS
   - [x] `pytest tools/` **21 passed**, doctor `[ok] 금지 규칙 위반 0건` exit 0
 
-### F6. 하네스 실측 비교 (TrimToolResults / 도구분포 / 토큰지표) — ✅ 완료(2026-11-26)
+### F7. 정찰 반복 차단(A) + 자동 정지 스위치(B) — ✅ 완료(2026-11-26)
+- 근거: 796 은 list_assets **288회(전체의 59%)** 로 28시간 finding 0, 810 은 21시간 finding 0.
+  기존 B2 `recon_guard` 는 **경고만** 했고 실측에서 멈추지 않았다.
+- **A안 (기본 ON)** `agent/recon_wall.go`: 같은 work 가 같은 조회 조건을 **4회째** 부르면
+  그 호출을 거절하고 공격 도구를 지목한다. 태스크는 죽지 않는다.
+  - 페이지네이션은 같은 키(offset 무시) — 같은 쿼리 5회는 5회 반복으로 센다
+  - id/ids 로 서로 다른 자산을 가져오는 것은 **실제 작업**이라 차단 대상 아님
+  - 대상 판별 불가(빈 입력)·추적 상한(512) 초과 시 **fail-open**(막지 않음)
+  - 스위치 `recon_wall_enabled`(기본 ON)
+- **B안 (기본 OFF)** `agent/recon_stop.go`: 정찰 반복이 **3라운드 연속**이면 정지 판정.
+  진행 라운드가 한 번이라도 있으면 streak 리셋. 스위치 `recon_stop_enabled`(기본 OFF).
+  - **엔진 배선은 하지 않음** — 게이트 로직만 완성. 배선은 별건(아래 한계)
+- DoD:
+  - [x] A: 임계 전 통과, 임계 후 거절 — `TestReconWall*` 4건 / `TestListAssetsRefusesRepeatedQuery` PASS
+  - [x] A: 페이지 묶기·id 조회 예외·라벨 — `TestReconAsset*` 2건 PASS
+  - [x] A: 스위치 OFF 면 절대 거절 안 함 — `TestListAssetsNotPolicedWhenDisabled` PASS
+  - [x] B: 기본 OFF 확인 / 3연속 정지 / 진행 시 리셋 — `TestReconStopGate*` 3건 PASS
+  - [x] 회귀: `go build ./...` 성공, `go vet ./agent/ ./db/` 무출력, `go test ./agent/` **ok**, `pytest tools/` **26 passed**, doctor exit 0
+- **테스트가 잡은 실제 결함**: AssetStore 가 nil 이면 wall 검사 **전에** 반환돼 반복이 그대로 통과했다
+  → 검사를 스토어 확인보다 앞으로 옮김.
+- 한계: B안은 **엔진 체크포인트에 아직 연결되지 않았다**(게이트 상태만 존재). 연결하면 실제 자동 정지가 된다.
+  A안은 worker 도구 목록 재생성 시 카운터가 새로 시작된다(work 단위 초기화 의도).
+
 - 동기: 외부 연구(arXiv 2610.04433)가 요구하는 형식 = **같은 지표로 나란히 + 재실행 대조**
 - 구현: `tools/artex_compare.py` (+`test_artex_compare.py` 5개)
 - **실측 비교 (2026-11-26)**

@@ -545,9 +545,6 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			"offset": intp("分页偏移，默认 0（可选）"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.as == nil {
-				return actool.Errorf("list_assets 未启用: AssetStore 未初始化"), nil
-			}
 			var a struct {
 				DSL    string  `json:"dsl"`
 				Type   string  `json:"type"`
@@ -559,6 +556,18 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			if a.Limit <= 0 {
 				a.Limit = 10
+			}
+			// F7-A: 같은 work 가 같은 조건으로 반복 조회하면 거절한다(실측 796: 288회).
+			// 스토어 유무보다 먼저 본다 — 스토어가 없어도 반복은 반복이다.
+			if t.reconWall != nil && reconWallOn() {
+				if key := reconAssetKey(a.Type, a.DSL, a.ID, a.IDs); key != "" {
+					if ok, n := t.reconWall.admit(key); !ok {
+						return actool.Errorf(reconWallRefusal(reconAssetLabel(a.Type, a.DSL, a.ID, a.IDs), n)), nil
+					}
+				}
+			}
+			if t.as == nil {
+				return actool.Errorf("list_assets 未启用: AssetStore 未初始化"), nil
 			}
 
 			var assets []*db.Asset
@@ -643,6 +652,9 @@ func splitLines(s string) []string {
 
 // WorkerTools returns the tool set for a work agent.
 func (t *ToolSet) WorkerTools() []actool.CoreTool {
+	if t.reconWall == nil && reconWallOn() {
+		t.reconWall = newReconWall()
+	}
 	return []actool.CoreTool{
 		// list_findings 保留：报漏洞前先查本任务已确认漏洞，避免重复上报同一漏洞。
 		t.listFindings(),
