@@ -219,6 +219,25 @@ E4(레이스 컨디션)는 보류 유지.
 
 ## 완료 이력 (날짜별)
 
+### 2026-11-26 (하네스 개선 F1/F2 + 정체 태스크 정리)
+
+| 항목 | 결과 |
+|---|---|
+| 신규 | `tools/artex_bench_score.py`, `tools/test_artex_bench_score.py`(8), `tools/test_artex_doctor.py`(3) |
+| 수정 | `tools/artex_doctor.py` +65줄(`--bench`, `STALE_CREATED_DAYS`), `docs/TODO-LEDGER.md` F 섹션 |
+| 커밋 | `b148c3b` feat(tools): bench oracle scorer + stale task detection (F1/F2) |
+| 검증 | `pytest tools/` **11 passed** / 실DB #193 = **8/10**, #810 = **0/10**, `--expect telemon` = skip |
+| 정리 | created 1일 초과 **44건 archive**(삭제 아님, `archived_at`만 기록). 백업 `backup/tasks_stale44_20261126.sql` + `backup/stale44_ids_20261126.txt` |
+| 결과 | doctor `[ok] 정체 태스크 0건` → **exit 0 (정상)** |
+| 미해결 | F4(재현 기반 전 대상 자동 판정)는 **설계 승인 대기** — 대상 사이트에 실제 요청을 보내므로 별도 승인 필요 |
+
+### 2026-11-26 (백업 경로 갱신 — 실제 파일명)
+
+| 파일 | 용도 |
+|---|---|
+| `backup/tasks_stale44_20261126.sql` | 정리 전 tasks 테이블 data-only 덤프 |
+| `backup/stale44_ids_20261126.txt` | archive 한 44건 id 목록(복구 대상 식별용) |
+
 ### 2026-11-21 (ARTEX envfacts 이식 — TokenEconomizer 아이디어)
 
 | 항목 | 결과 |
