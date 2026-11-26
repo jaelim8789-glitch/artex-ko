@@ -21,6 +21,11 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 		Empty:   RetryRule{Attempts: -1},
 		Stream:  RetryRule{IntervalMS: 250},
 	}
+	// A killed run leaves this name behind and UNIQUE(name) fails the next run
+	// with 23505 (observed 2026-11-26). Clear the stale row first.
+	if _, err := d.Exec(`DELETE FROM llm_profiles WHERE name=$1`, "t-retry-roundtrip"); err != nil {
+		t.Fatal(err)
+	}
 	id, err := d.SaveProfile(&LLMProfile{
 		Name: "t-retry-roundtrip", Format: "openai", Model: "m", APIKey: "k", Retry: want,
 	})
@@ -73,6 +78,9 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 	}
 	defer d.Close()
 
+	if _, err := d.Exec(`DELETE FROM llm_profiles WHERE name=$1`, "t-retry-clamp"); err != nil {
+		t.Fatal(err)
+	}
 	id, err := d.SaveProfile(&LLMProfile{
 		Name: "t-retry-clamp", Format: "openai", Model: "m", APIKey: "k",
 		Retry: RetryOverride{Connect: RetryRule{Attempts: -99, IntervalMS: -5}},

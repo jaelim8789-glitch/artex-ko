@@ -326,8 +326,14 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		d.Close()
 		t.Fatalf("startMax: %v", err)
 	}
+	var cid int64
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
+		// A killed run leaves the company + its scope rows behind, and a stale
+		// "scopetest<N>.com" scope then attributes a later run's asset (observed
+		// 2026-11-26: asset got company 159 instead of the new one).
+		_, _ = d.Exec(`DELETE FROM company_scope WHERE company_id=$1`, cid)
+		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, cid)
 		d.Close()
 	})
 
@@ -338,8 +344,9 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	ipOut := "203.0.113.9"
 	outDomain := fmt.Sprintf("other%d.net", uniq)
 
-	cid, _, err := cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
-	if err != nil {
+	var err2 error
+	cid, _, err2 = cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
+	if err2 != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}
 

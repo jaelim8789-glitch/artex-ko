@@ -20,6 +20,11 @@ func TestPoolProfilesOrder(t *testing.T) {
 	defer d.Close()
 
 	mk := func(name string, priority int, exclude bool, key string) int64 {
+		// A killed run leaves these names behind; the UNIQUE(name) then fails the
+		// next run with 23505 (observed 2026-11-26). Clear stale rows first.
+		if _, err := d.Exec(`DELETE FROM llm_profiles WHERE name=$1`, name); err != nil {
+			t.Fatal(err)
+		}
 		id, err := d.SaveProfile(&LLMProfile{
 			Name: name, Format: "openai", Model: "m", APIKey: key,
 			Priority: priority, PoolExclude: exclude,
