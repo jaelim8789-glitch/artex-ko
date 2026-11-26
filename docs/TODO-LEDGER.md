@@ -193,7 +193,24 @@ E4(레이스 컨디션)는 보류 유지.
 - 한계: `js_promo_forged` 는 baseline.json 이 `placeholder` 라 상세 정의가 없음 → 증거 조각이 좁다.
   #193 scoreboard 는 실제로 확인 안 한 항목(정직한 X).
 
-### F2. 정체 태스크 조기 판정 + 비싼 모델 가드 — ✅ 완료(2026-11-26)
+### F3. AGENTS.md 금지 규칙을 코드로 (F5) — ✅ 완료(2026-11-26)
+- 소요: 25분 / 위험: 낮음 / 의존: 없음
+- 동기: "하네스가 코딩에 좋으냐" 질문에 대한 실측 답 — 규칙이 **문장으로만** 있으면 에이전트가 잊는다
+- 구현: `tools/artex_rule_check.py` (+ doctor 6번 점검으로 연결), `tools/test_artex_rule_check.py`
+- 검사 3종: `go test ./server/` 실행줄 / 비싼 모델 실행가능성(`api_key` + `!pool_exclude`) / 원장 존재
+- DoD:
+  - [x] 주석·문자열 비교는 위반으로 오판하지 않음 — 테스트 4건(실행/주석/비교/제외디렉터리) PASS
+  - [x] `api_key` 있고 `pool_exclude=false` → 위반, 키만 남아도 경고 — 테스트 3건 PASS
+  - [x] DB 오류 시 "DB 조회 실패"로 표면화(조용히 통과 금지) — 테스트 PASS
+  - [x] `pytest tools/` **21 passed**, doctor `[ok] 금지 규칙 위반 0건` exit 0
+
+### F4. 토큰 낭비 원인 분석 (796/810) — ✅ 분석 완료(2026-11-26)
+- 결론: **캐시가 문제가 아니다.** 796 은 input 8.7M 중 cache_read **7.23M(83.0%)** 로 캐시가 잘 먹고 있었다.
+- 796 은 **10분 51초**에 8.7M → **시간당 49M 토큰**. 810 은 호출당 평균 input **20,720**.
+- input/output 비율 **53:1** → 프롬프트(컨텍스트)가 출력의 53배. 모델이 길게 말해서가 아니라 **매 호출마다 큰 컨텍스트를 다시 실어 보내는 구조**가 원인.
+- 도구 구성(810): Bash 209 · list_assets 112 · Write 59 · traffic_search 40 · record_fact 39 · http_probe 29 → **Bash+Write 268회**가 컨텍스트를 키우는 주범.
+- 후속(원장 미등재): 도구 결과 트림(이미 `TrimToolResults` 존재 — 실제 발동 확인 필요), `list_assets` 반복 호출 낭비 상한.
+
 - 소요: 30분 / 위험: 낮음 / 의존: 없음
 - 적용 범위: **모든 태스크** (doctor 공통 점검) / 모델 가드는 **부분**(validateTaskProfileIDs 경유 경로만,
   에이전트 바인딩 경로 `agents.llm_profile_id` 는 미차단 — 별건)

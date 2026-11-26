@@ -17,6 +17,7 @@
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -410,6 +411,27 @@ def main() -> int:
         notes.append(
             f"예산: timeout={t or '1800(기본)'}s, no_result={n or '600(기본)'}s, unbounded=off"
         )
+
+    # 6) AGENTS.md 금지 규칙을 코드로 검사한다(F5).
+    rule = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "artex_rule_check.py"
+    )
+    if os.path.isfile(rule):
+        rp = subprocess.run(
+            [sys.executable, rule, "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        try:
+            found = json.loads(rp.stdout or "{}").get("problems", [])
+        except json.JSONDecodeError:
+            found = [f"규칙 검사 출력 해석 실패: {(rp.stderr or '').strip()[:120]}"]
+        for x in found:
+            problems.append("규칙 위반: " + x)
+        if not found:
+            notes.append("금지 규칙 위반 0건(go test ./server/ · 비싼 모델 · 원장)")
 
     print("=== ARTEX doctor ===")
     for x in notes:
