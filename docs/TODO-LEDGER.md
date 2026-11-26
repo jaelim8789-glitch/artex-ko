@@ -229,6 +229,16 @@ E4(레이스 컨디션)는 보류 유지.
   (2) DB 테스트가 설정 없어 **조용히 skip** → `ARTEX_PG_DSN` 으로 artex_test 에 실제 실행해 확인.
 - 한계: B안 기본 OFF 이므로 **운영자가 켜기 전엔 자동 정지가 일어나지 않는다**(의도). 실 태스크 전 구간 검증은 아직.
 
+### F8. 실 태스크 검증 시도 — ⚠️ 막힘(2026-11-26)
+- 한 일: 새 바이너리 빌드·교체(`dist/artex-win.exe`, 백업 `dist/artex-win.exe.bak-20261126`), 서버 재기동(pid 4040),
+  `recon_wall_enabled=true` / `recon_stop_enabled=true` 설정, Juice Shop 3001 기동, 태스크 #898 생성(상한 80만 토큰·15분).
+- **막힌 이유**: 태스크 #898 이 `created` 에서 멈췄고 도구 호출 0회. 원인은 우리 코드가 아니라 **LLM 키 만료**:
+  `[llmpool] ... status 401: Authentication Fails, Your api key: ****0415 is invalid` → `deepseek-flash` 프로필 **熔断**.
+- 부작용 정리: #888(중복 생성) · #898 → `status=failed, stop_reason=llm_auth_401`, archive. doctor **exit 0**.
+- 교훈: `recon_stop` 좌초 태스크는 **LLM 이 살아 있어야** 활동이 쌓인다. 키가 죽으면 A/B 둘 다 검증 불가.
+- 남은 일: 유효한 DeepSeek API 키를 38번 프로필에 넣고 태스크 재실행 → 그때 `--bench` 점수와 정찰 도구 비중 변화를 비교.
+
+
 - 동기: 외부 연구(arXiv 2610.04433)가 요구하는 형식 = **같은 지표로 나란히 + 재실행 대조**
 - 구현: `tools/artex_compare.py` (+`test_artex_compare.py` 5개)
 - **실측 비교 (2026-11-26)**
