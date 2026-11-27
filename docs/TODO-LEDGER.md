@@ -285,6 +285,18 @@ E4(레이스 컨디션)는 보류 유지.
   - [x] 실측 #903 정상 종료 (bench 8/10)
 - 남은 위험: #280·#862 의 `stop_reason='recon_stall'` 은 **정정하지 않았다**(archived 행, 원래 값 미상). 필요하면 `''` 로 되돌린다.
 
+### F13. 오판 정지 정정 + 야간 안정성 확인 — ✅ 완료(2026-11-27)
+- 정정 대상(모두 버그 빌드가 남긴 `recon_stall`): **#280**(archived, finding 34건) · **#862**(archived) ·
+  **#902**(비archived, finding 8건 · bench 8/10). 세 건 `stop_reason=''` 로 복구.
+  - 백업: `backup/tasks_280_862_before_fix_20261127.csv`, `backup/tasks_902_before_fix_20261127.csv`
+  - `SELECT count(*) FROM tasks WHERE stop_reason='recon_stall'` → **0**
+- **야간 안정성**: 11-26 05:59(902) 이후 `[recon-stop]` 로그 **0건**. 수정 빌드 이후 실측은 **#903 1건뿐**
+  (`done`, stop_reason 없음) → 오판 없음. 단 **야간에 새 태스크를 돌리지 않았으므로 표본 1건**이다.
+- 환경 복구: 밤새 재부팅으로 Docker·서버가 모두 정지 → Docker Desktop 기동, `artex-pg` Up 확인,
+  비종결 태스크 **0건**을 확인한 뒤 서버 재기동(pid 20080). doctor **exit 0**.
+- 원장 상태: A·B·C 10/10 ✅, F1~F13 전부 ✅, E1~E3 ⬜(미착수), E4 ⏸.
+
+
 ### F12. `artex_test` 오염 정리 + 재발 방지 — ✅ 완료(2026-11-26)
 - 백업: `backup/artex_test_20261126.sql` (1.6MB)
 - 삭제: ScopeCo/overview-scope 회사·스코프, 테스트 LLM 프로필 24건, 고정 IP 자산(198.51.100.9 등)
