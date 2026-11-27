@@ -296,6 +296,24 @@ E4(레이스 컨디션)는 보류 유지.
   비종결 태스크 **0건**을 확인한 뒤 서버 재기동(pid 20080). doctor **exit 0**.
 - 원장 상태: A·B·C 10/10 ✅, F1~F13 전부 ✅, E1~E3 ⬜(미착수), E4 ⏸.
 
+### F14. B안 재검증 2건 + E1 전제조건 + Docker 자동시작 (2026-11-27~28)
+- **B안 재검증(수정 후 오판 0건)**
+  - #904: `done`, `stop_reason` 없음, 758,579 토큰·39 호출·finding 3건, bench **2/10**(좁은 목표)
+  - #937: 4,210,397 토큰·177 호출·finding **8건**까지 진행, `[recon-stop]` **오판 0건**
+    (로그 검색에서 걸린 2건은 태스크 **설명 문구**에 `recon-stop`이 들어간 것 — 실제 중단 로그 아님)
+  - **#937 은 `created` 로 남음**: 작업 중 환경이 반복 재시작되어 실행이 끊겼다(코드 문제 아님).
+- **E1 nuclei 전제조건 확인(DoD 미충족)**
+  - 호스트 nuclei **v3.11.1**, 템플릿 `C:\Users\UserA\nuclei-templates` 존재
+  - 설정: `nuclei_enabled=true`, `nuclei_templates` 지정, `nuclei_binary` 비어 있음(=PATH의 `nuclei` 사용), rate 15
+  - **DoD 미달**: 전체 이력에서 `nuclei_scan` 11회 중 `tags`/`template_id` 를 쓴 호출 **0건**
+    (과거 호출은 `templates`·`severity` 만 사용). Juice Shop 태스크에서 CVE→nuclei tags 경로는 **미검증**.
+- **Docker 자동시작(환경 재발 방지)**
+  - `%APPDATA%\Docker\settings-store.json` 의 `AutoStart` **false → true** (백업 `backup/docker-settings-store-20261128.json`, 키 7개 유지 확인)
+  - 효과 확인: 이후 재시작에서 Docker Desktop 이 **자동 기동**됨
+- **환경 한계(기록)**: 작업 중 약 3~5분 간격으로 세션이 재시작되어 Docker·서버가 반복 종료.
+  장시간 대기가 필요한 검증은 이 환경에서 신뢰할 수 없다.
+
+
 
 ### F12. `artex_test` 오염 정리 + 재발 방지 — ✅ 완료(2026-11-26)
 - 백업: `backup/artex_test_20261126.sql` (1.6MB)
