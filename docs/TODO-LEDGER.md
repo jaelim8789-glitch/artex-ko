@@ -313,6 +313,22 @@ E4(레이스 컨디션)는 보류 유지.
 - **환경 한계(기록)**: 작업 중 약 3~5분 간격으로 세션이 재시작되어 Docker·서버가 반복 종료.
   장시간 대기가 필요한 검증은 이 환경에서 신뢰할 수 없다.
 
+### F15. 재시작 원인 규명 + 자동 시작 구성 + Docker/WSL 손상 (2026-11-28)
+- **원인(확정, 이벤트 로그)**: 크래시가 아니라 **정상 종료/재시작 이벤트**다.
+  - `System/1074 (User32)`: `shutdown.exe` 가 `새 드라이버나 업데이트 찾기` 사유로 재시작 (12:52:04)
+  - `System/1074 (User32)`: `StartMenuExperienceHost` 가 `다른(계획되지 않은)` 사유로 재시작 (12:40, 12:42)
+  - `System/19,43,44`: Microsoft Defender 정의 업데이트 `KB2267602` 반복 설치 (06:43, 02:15)
+  - `RebootRequired` 플래그 없음, `wuauserv`/`UsoSvc` Running
+- **조치(가능한 범위)**
+  - Docker Desktop `AutoStart=true` (F14) — 재시작 후 자동 기동 확인됨
+  - **ARTEX 서버 자동 시작** 추가: `%APPDATA%\...\Startup\artex-server.cmd` (45초 대기 후 서버 기동)
+- **막힌 지점**: 재시작 후 Docker Linux 엔진이 `500 Internal Server Error`, `wsl -d docker-desktop` 은
+  `ERROR_INVALID_HANDLE`(WSL2 기동 실패). `wsl --shutdown` + Docker 재기동 2회 시도 후 중단.
+  **관리자 권한이 없어**(`IsInRole(Administrator)=False`) LxssManager 재시작/정책 변경이 불가능하다.
+- 다음 조치(관리자 필요): `net stop LxssManager && net start LxssManager` → Docker Desktop 재시작,
+  또는 PC 재부팅. Windows Update 자동 재시작은 `설정 → Windows 업데이트 → 사용 시간` 또는 업데이트 일시중지로 완화.
+
+
 
 
 ### F12. `artex_test` 오염 정리 + 재발 방지 — ✅ 완료(2026-11-26)
