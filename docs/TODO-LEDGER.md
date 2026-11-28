@@ -328,6 +328,21 @@ E4(레이스 컨디션)는 보류 유지.
 - 다음 조치(관리자 필요): `net stop LxssManager && net start LxssManager` → Docker Desktop 재시작,
   또는 PC 재부팅. Windows Update 자동 재시작은 `설정 → Windows 업데이트 → 사용 시간` 또는 업데이트 일시중지로 완화.
 
+### F16. 가상화 기능 복구 (2026-11-28) — ⚠️ 재부팅 대기
+- **근본 원인 확정**: `wsl -d Ubuntu` 실행 시
+  `Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED`.
+  즉 **Hyper-V/가상 머신 플랫폼이 꺼져 있어** WSL2(그리고 Docker)가 기동 불가.
+- **조치(관리자 승격으로 실행, UAC 승인 필요)**
+  - `Restart-Service WSLService` → 성공
+  - `dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart` → **작업을 완료했습니다**
+  - `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart` → **작업을 완료했습니다**
+  - `bcdedit /set hypervisorlaunchtype auto` → **작업을 완료했습니다**
+  - 로그: `%TEMP%\opencode\enable-hyperv.log`, `wsl-fix.log`, `wsl-fix2.log`
+- **남은 단계**: Hyper-V 는 **재부팅 후에만 로드**된다. 현재 `wsl` 은 여전히 같은 오류.
+- 재부팅 후에는 F14/F15 에서 넣은 자동 시작(Docker `AutoStart=true`, `Startup\artex-server.cmd`)이
+  Docker 와 ARTEX 서버를 자동으로 올린다. 서버 기동 후 `doctor` 로 확인하면 된다.
+
+
 
 
 
