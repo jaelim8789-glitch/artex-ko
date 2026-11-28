@@ -346,6 +346,34 @@ E4(레이스 컨디션)는 보류 유지.
 
 
 
+### F17. 하네스 전파 마무리 상태 (2026-11-29) — ⏸ 재부팅/재시작 대기
+> 세션을 여기서 멈출 경우의 **실제 상태** 기록. "적용됨"과 "손대야 발동"을 구분한다.
+
+**이미 살아 있는 것 (멈춰도 유지)**
+| 항목 | 근거 |
+|---|---|
+| 백엔드 하네스 가드·측정기·훅 | 커밋 `34202048` → PR **#1940 MERGED** → master |
+| 백엔드 **운영 배포** | 이미지 `telemon-backend-full:harness20261129` 교체, 외부 `/health` **200**(DB/Redis/GPU ok) |
+| 프론트 하네스 가드 | 커밋 `22f6641d` → PR **#1159 MERGED**(`69d32fef`) |
+| OpenCode 전역 규칙 4개 | `~/.config/opencode/AGENTS.md` (측정·규칙코드화·재시도예외·인코딩) |
+| `harness-engineering` 스킬 | 로드 확인 |
+| Docker `AutoStart=true`, ARTEX 서버 Startup cmd | 다음 부팅부터 자동 |
+
+**손대야 발동 (아직 아님)**
+| 항목 | 필요한 것 |
+|---|---|
+| OpenCode 플러그인 `plugins/harness-guard.ts` | **OpenCode 재시작** — 문법(`node --check`)만 통과, 로드 **미검증** |
+| ARTEX (Hyper-V 활성화됨, #937, E1 nuclei) | **재부팅** 후 `doctor` |
+| 프론트 배포 | **불필요** — `src/` 무변경(개발 훅·스크립트만). PR 본문에 명시 |
+
+**정리한 것**
+- `_MOVED_backend` 삭제(87.9MB). 삭제 전 확인: HEAD `2330bfee` 가 origin/master 포함, 미푸시 0·stash 0·dirty 0.
+- `_backend-backup-20261015`(35.1MB)·`_archive-2026-10-18`(69.7MB) **보관 유지**.
+- `leaked-secrets-BACKUP.txt`(117B) **ACL 잠금**(UserA FullControl만). 내용은 미출력, 삭제는 보류.
+- `telegram-dashboard-restore` 는 미커밋 2파일 때문에 **미삭제**.
+
+**남은 미완 3건**: ① 플러그인 로드 검증 ② ARTEX 재부팅 후 #937 마무리 ③ E1 nuclei `tags` 실측.
+
 ### F12. `artex_test` 오염 정리 + 재발 방지 — ✅ 완료(2026-11-26)
 - 백업: `backup/artex_test_20261126.sql` (1.6MB)
 - 삭제: ScopeCo/overview-scope 회사·스코프, 테스트 LLM 프로필 24건, 고정 IP 자산(198.51.100.9 등)
